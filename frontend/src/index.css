@@ -131,6 +131,8 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    -webkit-text-size-adjust: 100%;
+    touch-action: manipulation;
     text-rendering: optimizeLegibility;
   }
 
@@ -2094,6 +2096,35 @@
     grid-template-columns: 1fr;
     padding: 24px 18px;
     gap: 20px;
+  }
+}
+
+/* Prevent iOS Safari / WebKit auto-zoom on input, textarea, and select focus
+   (WebKit zooms whenever focused form controls compute to < 16px).
+   Kept outside @layer so it overrides Tailwind text-xs / text-[11px] utilities on touch devices. */
+@supports (-webkit-touch-callout: none) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: max(16px, 1rem);
+  }
+
+  .sona-input {
+    min-height: 36px;
+    line-height: 1.25;
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: max(16px, 1rem);
+  }
+
+  .sona-input {
+    min-height: 36px;
+    line-height: 1.25;
   }
 }
 

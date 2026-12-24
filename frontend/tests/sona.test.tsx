@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { expect, test, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -120,4 +122,17 @@ test("LiveDeck can restart playback when queued tracks exist without an active t
 
   await userEvent.click(screen.getByRole("button", { name: "播放" }));
   await waitFor(() => expect(playSpy).toHaveBeenCalledTimes(1));
+});
+
+test("iOS Safari input auto-zoom prevention is enforced via viewport meta and >=16px touch input rules", () => {
+  const html = readFileSync(resolve(process.cwd(), "index.html"), "utf8");
+  const css = readFileSync(resolve(process.cwd(), "src/index.css"), "utf8");
+
+  expect(html).toMatch(
+    /<meta\s+name="viewport"[^>]*maximum-scale=1(?:\.0)?[^>]*>/i,
+  );
+  expect(css).toContain("-webkit-text-size-adjust: 100%");
+  expect(css).toContain("touch-action: manipulation");
+  expect(css).toContain("@supports (-webkit-touch-callout: none)");
+  expect(css).toContain("font-size: max(16px, 1rem)");
 });

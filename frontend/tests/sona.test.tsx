@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CratesPane } from "../src/sona/CratesPane";
 import { LiveDeck } from "../src/sona/LiveDeck";
+import { QueuePane } from "../src/sona/QueuePane";
 import { useDiscoverStore } from "../src/stores/discoverStore";
+import { useLibraryStore } from "../src/stores/libraryStore";
 import { usePlayerStore } from "../src/stores/playerStore";
 import { api } from "../src/services/api";
 import { ToastProvider } from "../src/components/ui/toast";
@@ -135,4 +137,107 @@ test("iOS Safari input auto-zoom prevention is enforced via viewport meta and >=
   expect(css).toContain("touch-action: manipulation");
   expect(css).toContain("@supports (-webkit-touch-callout: none)");
   expect(css).toContain("font-size: max(16px, 1rem)");
+});
+
+test("QueuePane supports touch/pointer drag reorder and visibly renders unselected favorite & playlist actions", async () => {
+  const tracks = [
+    { videoId: "q-1", title: "Track One", artist: "Artist A", duration: 180 },
+    { videoId: "q-2", title: "Track Two", artist: "Artist B", duration: 200 },
+    { videoId: "q-3", title: "Track Three", artist: "Artist C", duration: 220 },
+  ];
+  usePlayerStore.setState({ connectionStatus: "connected" });
+  usePlayerStore.getState().updatePlaybackState({ queue: tracks });
+  useLibraryStore.setState({
+    ready: true,
+    snapshot: {
+      profileId: "p-1",
+      profileName: "Tester",
+      favorites: [
+        {
+          videoId: "q-2",
+          track: tracks[1],
+          favoritedAt: new Date().toISOString(),
+        },
+      ],
+      playlists: [
+        {
+          id: "pl-1",
+          name: "Night Drive",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          tracks: [
+            {
+              id: "entry-1",
+              track: tracks[1],
+              addedAt: new Date().toISOString(),
+            },
+          ],
+        },
+      ],
+      history: [],
+      savedMixes: [],
+      updatedAt: new Date().toISOString(),
+    },
+  });
+
+  const reorderSpy = vi
+    .spyOn(api, "reorderQueue")
+    .mockResolvedValue({ success: true });
+
+  render(
+    <ToastProvider>
+      <QueuePane onInspectEntity={vi.fn()} onFocusSearch={vi.fn()} />
+    </ToastProvider>,
+  );
+
+  // Unselected favorite & playlist buttons must remain visible (no opacity-0) with aria-pressed="false"
+  const unselectedFavButtons = screen.getAllByRole("button", { name: "收藏" });
+  expect(unselectedFavButtons.length).toBe(2);
+  for (const btn of unselectedFavButtons) {
+    expect(btn.className).not.toContain("opacity-0");
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+  }
+
+  const unselectedPlaylistButtons = screen.getAllByRole("button", {
+    name: "加入歌單",
+  });
+  expect(unselectedPlaylistButtons.length).toBe(2);
+  for (const btn of unselectedPlaylistButtons) {
+    expect(btn.className).not.toContain("opacity-0");
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+  }
+
+  // Selected track (q-2) clearly reflects active state for both favorite and playlist
+  const activeFavBtn = screen.getByRole("button", { name: "取消收藏" });
+  expect(activeFavBtn.className).toContain("is-active");
+  expect(activeFavBtn.getAttribute("aria-pressed")).toBe("true");
+
+  const activePlaylistBtn = screen.getByRole("button", {
+    name: "已加入歌單，管理歌單",
+  });
+  expect(activePlaylistBtn.className).toContain("is-active");
+  expect(activePlaylistBtn.getAttribute("aria-pressed")).toBe("true");
+
+  // Simulate touch drag on the first track's grip handle down past track 2 & 3 (fallback row height = 64px)
+  const firstGrip = screen.getByRole("button", { name: "拖曳重排：Track One" });
+  fireEvent.pointerDown(firstGrip, {
+    pointerId: 7,
+    pointerType: "touch",
+    clientY: 32,
+  });
+  fireEvent.pointerMove(window, {
+    pointerId: 7,
+    pointerType: "touch",
+    clientY: 180,
+  });
+  fireEvent.pointerUp(window, {
+    pointerId: 7,
+    pointerType: "touch",
+    clientY: 180,
+  });
+
+  await waitFor(() => expect(reorderSpy).toHaveBeenCalledWith(0, 2));
+  expect(
+    usePlayerStore.getState().playbackState.queue.map((t) => t.videoId),
+  ).toEqual(["q-2", "q-3", "q-1"]);
 });

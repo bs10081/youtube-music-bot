@@ -1474,6 +1474,16 @@
   flex-direction: column;
 }
 
+.sona-ledger.is-dragging {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sona-ledger.is-dragging .sona-row {
+  content-visibility: visible;
+  transition: transform 200ms var(--ease-expo), background 130ms ease;
+}
+
 .sona-row {
   display: grid;
   grid-template-columns: 32px 44px minmax(0, 1fr) auto;
@@ -1484,6 +1494,88 @@
   transition: background 130ms ease;
   content-visibility: auto;
   contain-intrinsic-size: auto 64px;
+}
+
+.sona-row.is-queue-row {
+  position: relative;
+  grid-template-columns: 44px 44px minmax(0, 1fr) auto;
+  -webkit-touch-callout: none;
+}
+
+.sona-row.is-dragging {
+  z-index: 30;
+  background: var(--panel-hover);
+  border-radius: 6px;
+  border-bottom-color: transparent;
+  box-shadow:
+    inset 3px 0 0 var(--vermilion),
+    0 18px 40px -12px rgba(0, 0, 0, 0.72),
+    0 0 0 1px var(--hairline-strong);
+  transition: box-shadow 160ms ease, background 130ms ease !important;
+  will-change: transform;
+}
+
+.sona-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 44px;
+  height: 44px;
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.sona-drag-handle:hover,
+.sona-drag-handle:active {
+  color: var(--ink);
+  background: var(--panel-hover);
+}
+
+.sona-drag-handle:active {
+  cursor: grabbing;
+}
+
+.sona-row.is-dragging .sona-drag-handle {
+  color: var(--vermilion);
+}
+
+@media (max-width: 639px) {
+  .sona-row.is-queue-row {
+    grid-template-columns: 38px 38px minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 9px 4px;
+  }
+
+  .sona-row.is-queue-row .sona-drag-handle {
+    width: 38px;
+    height: 42px;
+    margin-left: -2px;
+  }
+
+  .sona-row.is-queue-row .sona-row-thumb {
+    width: 38px;
+    height: 38px;
+  }
+
+  .sona-row.is-queue-row .sona-row-actions {
+    gap: 2px;
+  }
+
+  .sona-row.is-queue-row .sona-row-actions .sona-tool-btn {
+    width: 30px;
+    height: 30px;
+  }
 }
 
 .sona-row:hover {

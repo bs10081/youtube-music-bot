@@ -1208,6 +1208,52 @@ class DiscoverStatsStore {
     }));
   }
 
+  /**
+   * 供無限播放於上游 API 失敗或候選耗盡時，毫秒級從房間既有曲庫抽樣續播。
+   */
+  getLocalRadioFallbackTracks(limit: number = 40): Track[] {
+    const fetchPoolSize = Math.max(limit * 3, 60);
+    const rows = this.db
+      .query(`
+        SELECT
+          activity.video_id,
+          activity.request_count,
+          activity.last_requested_at,
+          catalog.title,
+          catalog.artist,
+          catalog.thumbnail,
+          catalog.duration,
+          catalog.updated_at
+        FROM discover_track_activity AS activity
+        INNER JOIN discover_track_catalog AS catalog
+          ON catalog.video_id = activity.video_id
+        WHERE catalog.title IS NOT NULL
+          AND catalog.title != ''
+        ORDER BY activity.request_count DESC, activity.last_requested_at DESC
+        LIMIT ?1
+      `)
+      .all(fetchPoolSize) as JoinedTopRequestedRow[];
+
+    const tracks: Track[] = rows.map((row) => ({
+      videoId: row.video_id,
+      title: row.title || "Unknown",
+      artist: row.artist || "Unknown",
+      duration: row.duration || 0,
+      thumbnail: row.thumbnail || undefined,
+    }));
+
+    // 輕度洗牌（保留熱門加權同時避免每次重播同一順序）
+    for (let i = tracks.length - 1; i > 0; i--) {
+      const windowStart = Math.max(0, i - 12);
+      const j = windowStart + Math.floor(Math.random() * (i - windowStart + 1));
+      const tmp = tracks[i]!;
+      tracks[i] = tracks[j]!;
+      tracks[j] = tmp;
+    }
+
+    return tracks.slice(0, limit);
+  }
+
   close(): void {
     this.db.close();
   }
@@ -1275,6 +1321,14 @@ export class DiscoverService {
 
   recordTrackRequests(tracks: Track[]): void {
     this.statsStore.recordTrackRequests(tracks);
+  }
+
+  getLocalRadioFallbackTracks(limit: number = 40): Track[] {
+    try {
+      return this.statsStore.getLocalRadioFallbackTracks(limit);
+    } catch {
+      return [];
+    }
   }
 
   private async enrichTopRequestedMetadata(

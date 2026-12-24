@@ -16,7 +16,12 @@ function getDefaultCacheDbPath(): string {
   return join(process.cwd(), ".data", "app-cache.sqlite");
 }
 
-export type CacheNamespace = "stream_url" | "lyrics" | "discover_feed";
+export type CacheNamespace =
+  | "stream_url"
+  | "lyrics"
+  | "discover_feed"
+  | "track_loudness"
+  | "radio_state";
 
 export interface PersistentCacheRecord<T> {
   value: T;

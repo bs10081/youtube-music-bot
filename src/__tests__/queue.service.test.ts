@@ -307,7 +307,7 @@ describe("QueueService - seekTo functionality", () => {
 
       expect(toggleSpy).toHaveBeenCalledTimes(1);
       expect(toggleSpy.mock.calls[0]?.[0]).toBe(false);
-      expect(syncPreloadSpy).toHaveBeenCalledWith({ force: true });
+      expect(syncPreloadSpy).toHaveBeenCalledTimes(1);
 
       queueService.setPlaybackSettings({
         volumeNormalizationEnabled: false,

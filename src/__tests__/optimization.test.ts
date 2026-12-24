@@ -60,19 +60,28 @@ describe("100x backend optimizations", () => {
     expect(ttlMinutes).toBeLessThanOrEqual(335);
   });
 
-  test("uses static LUFS gain when YouTube loudness metadata is available and falls back to loudnorm otherwise", () => {
+  test("uses zero-AF native cubic LUFS attenuation, limiter-only boost, and safe fallback", () => {
     expect(computeStaticLoudnessGainDb(-13.01)).toBeCloseTo(-0.99, 2);
     expect(computeStaticLoudnessGainDb(-30)).toBe(6); // clamped to +6 dB
     expect(computeStaticLoudnessGainDb(5)).toBe(-16); // clamped to -16 dB
 
-    const staticNorm = buildNormalizationAudioFilter(-10.5);
-    expect(staticNorm.mode).toBe("lufs-static");
-    expect(staticNorm.gainDb).toBe(-3.5);
-    expect(staticNorm.filter).toBe("lavfi=[volume=-3.50dB,alimiter=limit=0.95]");
+    // 衰減曲目（~95% 曲目）：零 lavfi 濾鏡，交由 mpv 原生混音器以三次方公式套用
+    const attenNorm = buildNormalizationAudioFilter(-10.5);
+    expect(attenNorm.mode).toBe("native-lufs");
+    expect(attenNorm.gainDb).toBe(-3.5);
+    expect(attenNorm.filter).toBeNull();
 
+    // 罕見極安靜曲目正向增益：僅掛輕量峰值限制器
+    const boostNorm = buildNormalizationAudioFilter(-20);
+    expect(boostNorm.mode).toBe("lufs-static");
+    expect(boostNorm.gainDb).toBe(6);
+    expect(boostNorm.filter).toBe("lavfi=[alimiter=limit=0.95]");
+
+    // 無 LUFS 元資料曲目：純峰值保護（無 192kHz loudnorm 亦無 dynaudnorm 動態抽吸）
     const fallbackNorm = buildNormalizationAudioFilter(null);
-    expect(fallbackNorm.mode).toBe("loudnorm");
-    expect(fallbackNorm.filter).toContain("loudnorm=I=-14:TP=-1.5:LRA=11");
+    expect(fallbackNorm.mode).toBe("lufs-static");
+    expect(fallbackNorm.gainDb).toBeNull();
+    expect(fallbackNorm.filter).toBe("lavfi=[alimiter=limit=0.95]");
   });
 
   test("deduplicates session creation for the same (profileId, deviceId) to prevent session storms", () => {

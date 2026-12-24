@@ -390,8 +390,7 @@ describe("PlayerService - seek functionality", () => {
 
       const filterArg = args.find((arg) => arg.startsWith("--af="));
       expect(filterArg).toBeDefined();
-      expect(filterArg).toContain("loudnorm=I=-14:TP=-1.5:LRA=11");
-      expect(filterArg).toContain("aresample=48000");
+      expect(filterArg).toContain("alimiter=limit=0.95");
     });
 
     test("should omit the audio filter when volume normalization is disabled", () => {
@@ -450,8 +449,7 @@ describe("PlayerService - seek functionality", () => {
       const enableCommand = ipcSpy.mock.calls[2]?.[1] as string[];
       expect(enableCommand[0]).toBe("af");
       expect(enableCommand[1]).toBe("set");
-      expect(enableCommand[2]).toContain("loudnorm=I=-14:TP=-1.5:LRA=11");
-      expect(enableCommand[2]).toContain("aresample=48000");
+      expect(enableCommand[2]).toContain("alimiter=limit=0.95");
 
       // 相同狀態重複設定不應再送 IPC
       playerService.setVolumeNormalizationEnabled(true);

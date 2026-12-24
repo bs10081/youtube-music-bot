@@ -343,9 +343,11 @@ export function LiveDeck({
               {telemetry?.codec ?? "OPUS"}
               {telemetry?.bitrate ? ` ${Math.round(telemetry.bitrate / 1000)}K` : ""}
             </span>
-            {telemetry?.normalizationMode === "lufs-static" &&
+            {(telemetry?.normalizationMode === "native-lufs" ||
+              telemetry?.normalizationMode === "lufs-static") &&
             typeof telemetry.appliedGainDb === "number" ? (
               <span className="sona-chip is-accent">
+                {telemetry.normalizationMode === "native-lufs" ? "0-AF " : ""}
                 -14 LUFS ({telemetry.appliedGainDb >= 0 ? "+" : ""}
                 {telemetry.appliedGainDb.toFixed(1)}dB)
               </span>

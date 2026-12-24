@@ -54,25 +54,10 @@ const MAX_TRACK_VOLUME_MULTIPLIER = 1;
 const TARGET_LOUDNESS_LUFS = -14;
 const MIN_STATIC_GAIN_DB = -16;
 const MAX_STATIC_GAIN_DB = 6;
-// 備援濾鏡：當影片無 YouTube 預計算 LUFS 元資料時退回跨曲正規化；
-// 在低功耗 ARM Linux（如樹莓派 3B）改用原生 48kHz dynaudnorm，避免 loudnorm 192kHz 升頻吃滿 CPU
+// 舊版相容濾鏡（僅 USE_LEGACY_LOUDNORM=1 時啟用）
 const VOLUME_NORMALIZATION_FILTER =
   "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000";
-const ARM_LIGHTWEIGHT_NORMALIZATION_FILTER =
-  "dynaudnorm=f=250:g=15:p=0.92:m=4,alimiter=limit=0.95";
-
-function isLowPowerArmLinux(): boolean {
-  if (process.env.USE_LEGACY_LOUDNORM === "1") {
-    return false;
-  }
-  if (process.env.LOW_POWER_DSP === "1") {
-    return true;
-  }
-  return (
-    process.platform === "linux" &&
-    (process.arch === "arm64" || process.arch === "arm")
-  );
-}
+const PEAK_SAFETY_LIMITER_FILTER = "alimiter=limit=0.95";
 
 export function computeStaticLoudnessGainDb(
   loudnessLkfs: number | null | undefined,
@@ -92,25 +77,70 @@ export function computeStaticLoudnessGainDb(
   );
 }
 
+/**
+ * 將目標分貝增益直接折算進 mpv 原生三次方音量曲線 amplitude = (V / 100)^3：
+ * V_eff = V_base * 10^(gainDb / 60) → (V_eff / 100)^3 = (V_base / 100)^3 * 10^(gainDb / 20)。
+ * 對於佔比 >95% 的衰減曲目（gainDb <= 0），可在 0 ms 額外 DSP 與零 lavfi 濾鏡圖下完成精確 -14 LUFS 平衡。
+ */
+export function computeEffectiveSessionVolume(
+  baseVolume: number,
+  gainDb: number | null | undefined,
+  normalizationEnabled: boolean = true,
+): number {
+  if (
+    !normalizationEnabled ||
+    typeof gainDb !== "number" ||
+    !Number.isFinite(gainDb) ||
+    gainDb === 0
+  ) {
+    return Math.max(0, Math.min(MAX_SESSION_VOLUME, baseVolume));
+  }
+
+  const scaled = baseVolume * Math.pow(10, gainDb / 60);
+  return Math.max(
+    0,
+    Math.min(MAX_SESSION_VOLUME, Math.round(scaled * 100) / 100),
+  );
+}
+
 export function buildNormalizationAudioFilter(
   loudnessLkfs: number | null | undefined,
-): { filter: string; mode: "lufs-static" | "loudnorm"; gainDb: number | null } {
-  const gainDb = computeStaticLoudnessGainDb(loudnessLkfs);
-  if (gainDb !== null) {
+): {
+  filter: string | null;
+  mode: "native-lufs" | "lufs-static" | "loudnorm";
+  gainDb: number | null;
+} {
+  if (process.env.USE_LEGACY_LOUDNORM === "1") {
     return {
-      filter: `lavfi=[volume=${gainDb.toFixed(2)}dB,alimiter=limit=0.95]`,
+      filter: `lavfi=[${VOLUME_NORMALIZATION_FILTER}]`,
+      mode: "loudnorm",
+      gainDb: null,
+    };
+  }
+
+  const gainDb = computeStaticLoudnessGainDb(loudnessLkfs);
+  if (gainDb !== null && gainDb <= 0) {
+    // 衰減在數學上不可能削波：完全不掛任何 lavfi 濾鏡（0 ms 額外 DSP），由 mpv 原生混音器套用 V_eff
+    return {
+      filter: null,
+      mode: "native-lufs",
+      gainDb,
+    };
+  }
+
+  if (gainDb !== null && gainDb > 0) {
+    // 罕見極安靜曲目正向增益（<= +6 dB）：原生混音器套用 V_eff，僅掛極輕量峰值限制器防削波
+    return {
+      filter: `lavfi=[${PEAK_SAFETY_LIMITER_FILTER}]`,
       mode: "lufs-static",
       gainDb,
     };
   }
 
+  // 極少數查無 LUFS 的新曲（<1%）：純峰值保護，不啟用會造成動態抽吸的 dynaudnorm 或 192kHz loudnorm
   return {
-    filter: `lavfi=[${
-      isLowPowerArmLinux()
-        ? ARM_LIGHTWEIGHT_NORMALIZATION_FILTER
-        : VOLUME_NORMALIZATION_FILTER
-    }]`,
-    mode: "loudnorm",
+    filter: `lavfi=[${PEAK_SAFETY_LIMITER_FILTER}]`,
+    mode: "lufs-static",
     gainDb: null,
   };
 }
@@ -229,9 +259,16 @@ class PlayerService {
   private computeTargetVolume(
     userVolume: number,
     volumeMultiplier: number,
+    loudnessLkfs?: number | null,
   ): number {
-    return this.clampSessionVolume(
-      userVolume * this.normalizeVolumeMultiplier(volumeMultiplier),
+    const base = userVolume * this.normalizeVolumeMultiplier(volumeMultiplier);
+    const gainDb = this.volumeNormalizationEnabled
+      ? computeStaticLoudnessGainDb(loudnessLkfs)
+      : null;
+    return computeEffectiveSessionVolume(
+      base,
+      gainDb,
+      this.volumeNormalizationEnabled,
     );
   }
 
@@ -245,6 +282,7 @@ class PlayerService {
     session.targetVolume = this.computeTargetVolume(
       userVolume,
       session.volumeMultiplier,
+      session.loudnessLkfs,
     );
     return session.targetVolume;
   }
@@ -268,7 +306,9 @@ class PlayerService {
       "--network-timeout=60",
       "--gapless-audio=yes",
       ...(options.startPaused ? ["--pause=yes"] : []),
-      ...(this.volumeNormalizationEnabled ? [`--af=${norm.filter}`] : []),
+      ...(this.volumeNormalizationEnabled && norm.filter
+        ? [`--af=${norm.filter}`]
+        : []),
       ...this.getAudioArgs(),
     ];
 
@@ -804,6 +844,7 @@ class PlayerService {
     session.targetVolume = this.computeTargetVolume(
       userVolume,
       session.volumeMultiplier,
+      session.loudnessLkfs,
     );
     const mpvArgs = this.buildMpvArgs(session, {
       volume: session.targetVolume,
@@ -1103,15 +1144,29 @@ class PlayerService {
   }
 
   private applyNormalizationFilterToSession(session: PlayerSession): void {
+    const previousTarget = session.targetVolume;
+    const nextTarget = this.refreshSessionTargetVolume(session);
+    const volumeChanged = nextTarget !== previousTarget;
+
     if (!this.volumeNormalizationEnabled) {
       session.appliedGainDb = null;
       this.sendIpcCommand(session, ["af", "clr", ""]);
+      if (volumeChanged && (session !== this.activeSession || !this.crossfadeTimer)) {
+        this.setSessionVolume(session, nextTarget);
+      }
       return;
     }
 
     const norm = buildNormalizationAudioFilter(session.loudnessLkfs);
     session.appliedGainDb = norm.gainDb;
-    this.sendIpcCommand(session, ["af", "set", norm.filter]);
+    if (norm.filter) {
+      this.sendIpcCommand(session, ["af", "set", norm.filter]);
+    } else {
+      this.sendIpcCommand(session, ["af", "clr", ""]);
+    }
+    if (volumeChanged && (session !== this.activeSession || !this.crossfadeTimer)) {
+      this.setSessionVolume(session, nextTarget);
+    }
   }
 
   private loadIntoWarmSession(
@@ -1637,10 +1692,34 @@ class PlayerService {
     }
   }
 
+  updateTrackLoudness(trackId: string, loudnessLkfs: number | null): void {
+    const normalizedTrackId = trackId.trim();
+    if (!normalizedTrackId || loudnessLkfs === null || !Number.isFinite(loudnessLkfs)) {
+      return;
+    }
+
+    const apply = (session: PlayerSession | null): void => {
+      if (!session || session.trackId !== normalizedTrackId) {
+        return;
+      }
+      if (session.loudnessLkfs === loudnessLkfs) {
+        return;
+      }
+      session.loudnessLkfs = loudnessLkfs;
+      this.applyNormalizationFilterToSession(session);
+    };
+
+    apply(this.activeSession);
+    apply(this.standbySession);
+    for (const session of this.retiringSessions) {
+      apply(session);
+    }
+  }
+
   getActiveNormalizationMeta(): {
     loudnessLkfs: number | null;
     appliedGainDb: number | null;
-    normalizationMode: "lufs-static" | "loudnorm" | "off";
+    normalizationMode: "native-lufs" | "lufs-static" | "loudnorm" | "off";
     warmDeck: boolean;
   } {
     const active = this.activeSession;

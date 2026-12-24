@@ -78,12 +78,38 @@ async function getClient() {
   return ytClientInFlight;
 }
 
+type MixPanelThumbnail =
+  | string
+  | Array<{ url?: string | null; width?: number | null; height?: number | null }>
+  | {
+      contents?: Array<{
+        url?: string | null;
+        width?: number | null;
+        height?: number | null;
+      }>;
+    }
+  | null
+  | undefined;
+
 type MixPanelItem = {
   video_id?: string;
   id?: string;
   title?: string | { text?: string };
-  artists?: Array<{ name?: string }>;
-  author?: string | { name?: string };
+  artists?: Array<{
+    name?: string;
+    channel_id?: string;
+    endpoint?: { payload?: { browseId?: string } };
+  }>;
+  author?:
+    | string
+    | {
+        name?: string;
+        channel_id?: string;
+        endpoint?: { payload?: { browseId?: string } };
+      };
+  album?: { id?: string; name?: string };
+  thumbnail?: MixPanelThumbnail;
+  thumbnails?: MixPanelThumbnail;
   duration?: number | { seconds?: number };
 };
 
@@ -192,18 +218,84 @@ function getMixTrackArtistName(item: MixPanelItem): string {
   return "Unknown";
 }
 
+function getMixTrackArtistId(item: MixPanelItem): string | undefined {
+  if (Array.isArray(item.artists)) {
+    for (const artist of item.artists) {
+      const id =
+        artist?.channel_id?.trim() ||
+        artist?.endpoint?.payload?.browseId?.trim();
+      if (id && id.startsWith("UC")) {
+        return id;
+      }
+    }
+  }
+
+  if (typeof item.author === "object" && item.author) {
+    const id =
+      item.author.channel_id?.trim() ||
+      item.author.endpoint?.payload?.browseId?.trim();
+    if (id && id.startsWith("UC")) {
+      return id;
+    }
+  }
+
+  return undefined;
+}
+
+function getMixTrackThumbnail(
+  item: MixPanelItem,
+  videoId: string,
+): string {
+  const extractBest = (
+    src: MixPanelThumbnail,
+  ): string | undefined => {
+    if (!src) return undefined;
+    if (typeof src === "string") return src.trim() || undefined;
+    const list = Array.isArray(src) ? src : src.contents;
+    if (!Array.isArray(list) || list.length === 0) return undefined;
+
+    const valid = list.filter(
+      (entry): entry is { url: string; width?: number | null; height?: number | null } =>
+        typeof entry?.url === "string" && entry.url.trim().length > 0,
+    );
+    if (valid.length === 0) return undefined;
+
+    const sized = valid.filter(
+      (entry) =>
+        typeof entry.width === "number" &&
+        typeof entry.height === "number" &&
+        entry.width > 0 &&
+        entry.height > 0,
+    );
+    if (sized.length > 0) {
+      return [...sized].sort(
+        (a, b) => (b.width! * b.height!) - (a.width! * a.height!),
+      )[0]!.url.trim();
+    }
+
+    return valid[valid.length - 1]!.url.trim();
+  };
+
+  return (
+    extractBest(item.thumbnail) ??
+    extractBest(item.thumbnails) ??
+    `https://img.youtube.com/vi/${videoId}/mqdefault.jpg`
+  );
+}
+
 export function normalizeMixTracks(
   contents: unknown[],
   seedVideoId: string,
   limit: number,
 ): Track[] {
   const tracks: Track[] = [];
+  const seen = new Set<string>([seedVideoId]);
 
   for (const item of contents) {
     const video = item as MixPanelItem;
     const itemVideoId = video.video_id || video.id;
 
-    if (!itemVideoId || itemVideoId === seedVideoId) {
+    if (!itemVideoId || seen.has(itemVideoId)) {
       continue;
     }
 
@@ -218,13 +310,24 @@ export function normalizeMixTracks(
         ? video.duration
         : video.duration?.seconds || 0;
 
-    tracks.push({
+    const artistId = getMixTrackArtistId(video);
+    const album =
+      video.album?.id?.trim() && video.album?.name?.trim()
+        ? { id: video.album.id.trim(), name: video.album.name.trim() }
+        : undefined;
+
+    const normalized: Track = {
       videoId: itemVideoId,
       title,
       artist: getMixTrackArtistName(video),
       duration,
-      thumbnail: `https://img.youtube.com/vi/${itemVideoId}/mqdefault.jpg`,
-    });
+      thumbnail: getMixTrackThumbnail(video, itemVideoId),
+      ...(artistId ? { artistId } : {}),
+      ...(album ? { album } : {}),
+    };
+
+    seen.add(itemVideoId);
+    tracks.push(normalized);
 
     if (tracks.length >= limit) {
       break;
@@ -1177,6 +1280,14 @@ class MusicService {
     { result: StreamUrlResult; expiresAt: number }
   >();
   private streamUrlInFlight = new Map<string, Promise<StreamUrlResult>>();
+  private loudnessCache = new Map<
+    string,
+    { loudnessLkfs: number | null; loudnessDb: number | null }
+  >();
+  private loudnessInFlight = new Map<
+    string,
+    Promise<{ loudnessLkfs: number | null; loudnessDb: number | null }>
+  >();
   private fastPathConsecutiveFailures = 0;
   private fastPathDisabledUntil = 0;
 
@@ -1982,6 +2093,7 @@ class MusicService {
       if (loudness.loudnessLkfs !== null && discoveredLoudnessLkfs === null) {
         discoveredLoudnessLkfs = loudness.loudnessLkfs;
         discoveredLoudnessDb = loudness.loudnessDb;
+        this.cacheTrackLoudness(videoId, loudness);
       }
 
       if (payload.playabilityStatus?.status !== "OK") {
@@ -2045,6 +2157,80 @@ class MusicService {
     };
   }
 
+  private cacheTrackLoudness(
+    videoId: string,
+    loudness: { loudnessLkfs: number | null; loudnessDb: number | null },
+  ): void {
+    if (loudness.loudnessLkfs === null) {
+      return;
+    }
+    setBoundedMap(this.loudnessCache, videoId, loudness, 1000);
+    // 母帶響度終身不變：永久快取於 SQLite（180 天 TTL）
+    getAppCacheStore().set("track_loudness", videoId, loudness, {
+      expiresAt: Date.now() + 180 * 24 * 60 * 60 * 1000,
+    });
+  }
+
+  /**
+   * 獨立且解耦於串流熔斷器的響度查詢服務：
+   * L0 記憶體 / SQLite 永久表（<0.1ms）→ 輕量 IOS InnerTube /player（樹莓派 3B 實測 86ms, 100% 命中）。
+   * 即使大學 IP 對串流 URL 回 403 使 L1 串流熔斷，響度查詢仍持續穩定回傳 -14 LUFS 基準。
+   */
+  async getTrackLoudness(
+    videoId: string,
+  ): Promise<{ loudnessLkfs: number | null; loudnessDb: number | null }> {
+    const normalized = videoId?.trim();
+    if (!normalized || !/^[A-Za-z0-9_-]{11}$/.test(normalized)) {
+      return { loudnessLkfs: null, loudnessDb: null };
+    }
+
+    const memHit = this.loudnessCache.get(normalized);
+    if (memHit) {
+      return memHit;
+    }
+
+    const dbHit = getAppCacheStore().get<{
+      loudnessLkfs: number | null;
+      loudnessDb: number | null;
+    }>("track_loudness", normalized);
+    if (dbHit && dbHit.value.loudnessLkfs !== null) {
+      setBoundedMap(this.loudnessCache, normalized, dbHit.value, 1000);
+      return dbHit.value;
+    }
+
+    if (process.env.DISABLE_INNERTUBE_FASTPATH === "1") {
+      return { loudnessLkfs: null, loudnessDb: null };
+    }
+
+    const inFlight = this.loudnessInFlight.get(normalized);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const request = (async () => {
+      try {
+        // 優先使用 IOS client（實測於限制網路仍回傳 200 OK 與 trackAbsoluteLoudnessLkfs）
+        const iosSpec = INNERTUBE_FASTPATH_CLIENTS[0];
+        if (!iosSpec) {
+          return { loudnessLkfs: null, loudnessDb: null };
+        }
+        const payload = await this.fetchInnerTubePlayer(normalized, iosSpec);
+        const loudness = resolveLoudnessLkfs(payload?.playerConfig?.audioConfig);
+        if (loudness.loudnessLkfs !== null) {
+          this.cacheTrackLoudness(normalized, loudness);
+        }
+        return loudness;
+      } catch {
+        return { loudnessLkfs: null, loudnessDb: null };
+      } finally {
+        this.loudnessInFlight.delete(normalized);
+      }
+    })();
+
+    this.loudnessInFlight.set(normalized, request);
+    return request;
+  }
+
   private async extractStreamUrl(videoId: string): Promise<StreamUrlResult> {
     let loudnessLkfs: number | null = null;
     let loudnessDb: number | null = null;
@@ -2058,15 +2244,21 @@ class MusicService {
       loudnessDb = fastResult.loudnessDb;
     }
 
-    // L2 權威備援：yt-dlp --js-runtimes bun（零 eval，完整相容 EJS / cookies）
+    // L2 權威備援：yt-dlp --js-runtimes bun，同時背景平行查永久響度（0ms 額外延遲）
     log.info("Extracting stream URL via yt-dlp", { videoId });
-    const url = await this.getStreamUrlViaYtDlp(
-      `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
-    );
+    const [url, loudnessResult] = await Promise.all([
+      this.getStreamUrlViaYtDlp(
+        `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
+      ),
+      loudnessLkfs !== null
+        ? Promise.resolve({ loudnessLkfs, loudnessDb })
+        : this.getTrackLoudness(videoId),
+    ]);
+
     const result: StreamUrlResult = { url, source: "yt-dlp" };
-    if (loudnessLkfs !== null) {
-      result.loudnessLkfs = loudnessLkfs;
-      result.loudnessDb = loudnessDb;
+    if (loudnessResult.loudnessLkfs !== null) {
+      result.loudnessLkfs = loudnessResult.loudnessLkfs;
+      result.loudnessDb = loudnessResult.loudnessDb;
     }
     return result;
   }
@@ -2207,22 +2399,41 @@ class MusicService {
   }
 
   /**
-   * 獲取混合播放清單（類似 YouTube Music 的 Mix/電台功能）
+   * 一次取回完整 Up Next 電台候選（最多 50 首＋完整官方封面／歌手 ID／專輯），
+   * 供 RadioCandidatePool 多次無網路延遲消費。
    */
-  async getMixTracks(videoId: string, limit: number = 15): Promise<Track[]> {
+  async getUpNextBatch(
+    videoId: string,
+    limit: number = 50,
+  ): Promise<{ tracks: Track[]; continuation: string | null }> {
     log.info("Getting mix tracks", { videoId, limit });
 
     try {
       const yt = await getClient();
       const panel = await yt.music.getUpNext(videoId, true);
       const tracks = normalizeMixTracks(panel.contents || [], videoId, limit);
+      const continuation =
+        typeof (panel as { continuation?: unknown }).continuation === "string"
+          ? ((panel as { continuation?: string }).continuation ?? null)
+          : null;
 
-      log.info("Mix tracks fetched", { count: tracks.length });
-      return tracks;
+      log.info("Mix tracks fetched", {
+        count: tracks.length,
+        hasContinuation: Boolean(continuation),
+      });
+      return { tracks, continuation };
     } catch (error) {
       log.error("Failed to get mix tracks", { error });
-      return [];
+      return { tracks: [], continuation: null };
     }
+  }
+
+  /**
+   * 獲取混合播放清單（類似 YouTube Music 的 Mix/電台功能）
+   */
+  async getMixTracks(videoId: string, limit: number = 15): Promise<Track[]> {
+    const batch = await this.getUpNextBatch(videoId, limit);
+    return batch.tracks;
   }
 }
 

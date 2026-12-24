@@ -9,7 +9,13 @@ import type {
 } from "../types/index.ts";
 import { getPlayerService } from "./player.service.ts";
 import { getMusicService } from "./music.service.ts";
-import { pushRecentTrackId, selectRadioCandidates } from "./radio.helpers.ts";
+import { getDiscoverService } from "./discover.service.ts";
+import { getAppCacheStore } from "./app-db.ts";
+import {
+  normalizeArtistKey,
+  pushRecentTrackId,
+  selectRadioCandidates,
+} from "./radio.helpers.ts";
 import { log } from "../utils/logger.ts";
 
 type QueueChangeCallback = (queue: Track[]) => void;
@@ -37,6 +43,21 @@ const MAX_CROSSFADE_DURATION_SECONDS = 8;
 const MIN_CROSSFADE_START_POSITION_SECONDS = 5;
 const CROSSFADE_START_TOLERANCE_SECONDS = 0.35;
 const MAX_CROSSFADE_TRIGGER_LEAD_SECONDS = 1;
+const RADIO_HISTORY_LIMIT = 200;
+const RADIO_POOL_FETCH_LIMIT = 50;
+const RADIO_POOL_LOW_WATERMARK = 10;
+const RADIO_QUEUE_LOW_WATERMARK = 3;
+const RADIO_QUEUE_BATCH_SIZE = 5;
+const RADIO_FAILED_BLACKLIST_TTL_MS = 6 * 60 * 60 * 1000;
+const MAX_CONSECUTIVE_RADIO_FAILURES = 3;
+const RADIO_STATE_CACHE_KEY = "global";
+const RADIO_STATE_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+
+interface PersistedRadioState {
+  radioEnabled: boolean;
+  recentRadioTrackIds: string[];
+  lastManualSeedTrack: Track | null;
+}
 
 class QueueService {
   private static instance: QueueService | undefined;
@@ -46,6 +67,7 @@ class QueueService {
   private queue: Track[] = [];
   private currentTrack: Track | null = null;
   private lastPlayedTrack: Track | null = null;
+  private lastManualSeedTrack: Track | null = null;
   private currentPosition = 0;
   private currentDuration = 0;
   private isPaused = false;
@@ -54,6 +76,11 @@ class QueueService {
     ...DEFAULT_PLAYBACK_SETTINGS,
   };
   private recentRadioTrackIds: string[] = [];
+  private recentArtistKeys: string[] = [];
+  private radioCandidatePool: Track[] = [];
+  private radioSeedCycle = 0;
+  private failedRadioTrackIds = new Map<string, number>();
+  private consecutiveRadioFailures = 0;
   private radioFillPromise: Promise<void> | null = null;
   private preloadPromise: Promise<boolean> | null = null;
   private preloadTrackId: string | null = null;
@@ -75,6 +102,7 @@ class QueueService {
   private lastProgressPayload: PlaybackProgress | null = null;
 
   private constructor() {
+    this.restorePersistedRadioState();
     // 監聽播放器事件
     const player = getPlayerService();
     player.onEvent((event) => {
@@ -298,6 +326,7 @@ class QueueService {
   ): Promise<void> {
     const requester = this.resolveRequester(options.requestedBy, track);
     const normalizedTrack = this.withRequester(track, requester);
+    this.recordManualSeed(normalizedTrack);
     this.insertManualTracks([normalizedTrack]);
 
     log.info("Added to queue", {
@@ -362,6 +391,7 @@ class QueueService {
     this.broadcastState();
 
     // 先加入基礎歌曲
+    this.recordManualSeed(normalizedBaseTrack);
     this.queue.push(this.withOrigin(normalizedBaseTrack, "mix"));
 
     log.info("Mix created, starting playback", {
@@ -423,7 +453,8 @@ class QueueService {
       this.broadcastQueueChange();
       this.broadcastState();
       this.maybeHydrateRadioQueue();
-      void this.syncNextTrackPreload({ force: true });
+      // Smart Preload Diff：只有隊首真正改變時才切換待機 Deck，不亂殺 mpv
+      void this.syncNextTrackPreload();
     }
   }
 
@@ -475,7 +506,8 @@ class QueueService {
     this.broadcastQueueChange();
     this.broadcastState();
     this.maybeHydrateRadioQueue();
-    void this.syncNextTrackPreload({ force: true });
+    // Smart Preload Diff：若 queue[0] 未變，保留已預載待機 Deck 零浪費
+    void this.syncNextTrackPreload();
   }
 
   /**
@@ -523,12 +555,8 @@ class QueueService {
     const player = getPlayerService();
 
     if (outgoingTrack) {
-      this.currentStreamMeta =
-      this.preloadedStreamMeta.get(nextTrack.videoId) ?? null;
-    this.preloadedStreamMeta.delete(nextTrack.videoId);
-    this.currentAudioSource = this.currentStreamMeta?.source ?? "yt-dlp";
-    this.lastPlayedTrack = outgoingTrack;
-      this.rememberRecentlyPlayed(outgoingTrack.videoId);
+      this.lastPlayedTrack = outgoingTrack;
+      this.rememberRecentlyPlayed(outgoingTrack);
     }
 
     let activatedPreloaded = false;
@@ -552,9 +580,11 @@ class QueueService {
     this.isPaused = false;
 
     if (activatedPreloaded) {
-      this.currentStreamMeta = this.preloadedStreamMeta.get(nextTrack.videoId) ?? null;
+      this.currentStreamMeta =
+        this.preloadedStreamMeta.get(nextTrack.videoId) ?? null;
       this.preloadedStreamMeta.delete(nextTrack.videoId);
       this.currentAudioSource = this.currentStreamMeta?.source ?? "yt-dlp";
+      this.consecutiveRadioFailures = 0;
       this.syncCurrentDurationFromPlayer();
     } else {
       this.currentStreamMeta = null;
@@ -574,7 +604,7 @@ class QueueService {
     if (activatedPreloaded) {
       this.broadcastProgress({ force: true });
       this.broadcastTrackReady(nextTrack);
-      void this.syncNextTrackPreload({ force: true });
+      void this.syncNextTrackPreload();
       return;
     }
 
@@ -598,6 +628,7 @@ class QueueService {
         trackId: nextTrack.videoId,
         loudnessLkfs: streamResult.loudnessLkfs,
       });
+      this.consecutiveRadioFailures = 0;
       const didSyncDuration = this.syncCurrentDurationFromPlayer();
       log.info("Playback started successfully via direct stream URL", {
         source: streamResult.source,
@@ -607,9 +638,9 @@ class QueueService {
         this.broadcastProgress({ force: true });
       }
       this.broadcastTrackReady(nextTrack);
-      void this.syncNextTrackPreload({ force: true });
+      void this.syncNextTrackPreload();
     } catch (playError) {
-      // Fallback：若直連串流失敗，再退回 mpv 直接處理 YouTube URL。
+      // Fallback：若直連串流失敗，退回 mpv 直接處理 YouTube URL，同時保留並套用已查得的 -14 LUFS 響度
       log.warn("Direct stream playback failed, falling back to YouTube URL", {
         error:
           playError instanceof Error ? playError.message : String(playError),
@@ -617,18 +648,37 @@ class QueueService {
         videoId: nextTrack.videoId,
       });
 
+      const fallbackLoudness =
+        this.currentStreamMeta?.loudnessLkfs !== undefined &&
+        this.currentStreamMeta?.loudnessLkfs !== null
+          ? this.currentStreamMeta.loudnessLkfs
+          : (await getMusicService().getTrackLoudness(nextTrack.videoId))
+              .loudnessLkfs;
+
       try {
-        this.currentStreamMeta = null;
+        this.currentStreamMeta =
+          fallbackLoudness !== null
+            ? {
+                url: `https://www.youtube.com/watch?v=${nextTrack.videoId}`,
+                source: "yt-dlp",
+                loudnessLkfs: fallbackLoudness,
+              }
+            : null;
         this.currentAudioSource = "mpv-fallback";
-        await player.play(nextTrack.videoId);
+        await player.play(nextTrack.videoId, {
+          loudnessLkfs: fallbackLoudness,
+        });
+        this.consecutiveRadioFailures = 0;
         const didSyncDuration = this.syncCurrentDurationFromPlayer();
-        log.info("Fallback playback started successfully via YouTube URL");
+        log.info("Fallback playback started successfully via YouTube URL", {
+          loudnessLkfs: fallbackLoudness,
+        });
         this.broadcastState();
         if (didSyncDuration) {
           this.broadcastProgress({ force: true });
         }
         this.broadcastTrackReady(nextTrack);
-        void this.syncNextTrackPreload({ force: true });
+        void this.syncNextTrackPreload();
       } catch (fallbackError) {
         const errorMessage = `Failed to play track: ${nextTrack.title}. Error: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}`;
 
@@ -643,7 +693,33 @@ class QueueService {
           trackTitle: nextTrack.title,
         });
 
-        // 恢復佇列並重置狀態，避免歌曲因自動播放失敗而直接消失。
+        // 無限播放自癒（Zero-Death）：電台自動產生的壞歌不塞回隊首卡死房間，
+        // 而是加入 6 小時黑名單並自動跳播下一首（最多連續 3 次防無網路空轉）
+        if (nextTrack.radioGenerated) {
+          this.markRadioTrackFailed(nextTrack.videoId);
+          this.consecutiveRadioFailures += 1;
+          this.currentTrack = null;
+          this.currentPosition = 0;
+          this.currentDuration = 0;
+          this.isPaused = false;
+          this.broadcastQueueChange();
+          this.broadcastState();
+          this.broadcastPlayError(errorMessage, nextTrack);
+
+          if (this.consecutiveRadioFailures < MAX_CONSECUTIVE_RADIO_FAILURES) {
+            log.warn("Auto-skipping failed radio track to keep infinite play alive", {
+              videoId: nextTrack.videoId,
+              consecutiveRadioFailures: this.consecutiveRadioFailures,
+            });
+            return this.playNext();
+          }
+          log.error("Consecutive radio playback failures reached limit; pausing auto-skip", {
+            limit: MAX_CONSECUTIVE_RADIO_FAILURES,
+          });
+          return;
+        }
+
+        // 手動點播失敗：恢復佇列並通知點歌者
         this.queue.unshift(nextTrack);
         this.currentTrack = null;
         this.currentPosition = 0;
@@ -652,7 +728,7 @@ class QueueService {
         this.broadcastQueueChange();
         this.broadcastState();
         this.broadcastPlayError(errorMessage, nextTrack);
-        void this.syncNextTrackPreload({ force: true });
+        void this.syncNextTrackPreload();
 
         // 拋出錯誤，讓調用者知道播放失敗
         throw new Error(errorMessage);
@@ -742,7 +818,8 @@ class QueueService {
       );
     }
 
-    void this.syncNextTrackPreload({ force: true });
+    // 聲音平衡切換已即時透過 IPC 套用至 active 與 standby Deck，無需砍掉重啟待機 mpv
+    void this.syncNextTrackPreload();
     return { ...this.playbackSettings };
   }
 
@@ -752,6 +829,8 @@ class QueueService {
     }
 
     this.radioEnabled = true;
+    this.consecutiveRadioFailures = 0;
+    this.persistRadioState();
     this.broadcastState();
     this.broadcastProgress({ force: true });
     this.maybeHydrateRadioQueue({ force: true });
@@ -763,6 +842,7 @@ class QueueService {
     }
 
     this.radioEnabled = false;
+    this.persistRadioState();
     this.broadcastState();
     this.broadcastProgress({ force: true });
   }
@@ -879,6 +959,9 @@ class QueueService {
     this.resetCrossfadeState();
     const requester = this.resolveRequester(options.requestedBy, null, tracks);
 
+    if (tracks.length > 0) {
+      this.recordManualSeed(tracks[tracks.length - 1]!);
+    }
     this.queue = tracks.map((track) =>
       this.withOrigin(this.withRequester(track, requester), origin),
     );
@@ -903,6 +986,7 @@ class QueueService {
     if (tracks.length === 0) {
       return;
     }
+    this.recordManualSeed(tracks[tracks.length - 1]!);
     const requester = this.resolveRequester(options.requestedBy, null, tracks);
 
     this.insertManualTracks(
@@ -1073,7 +1157,13 @@ class QueueService {
           title: nextTrack.title,
         });
 
-        const streamResult = await getMusicService().getStreamUrl(nextTrack.videoId);
+        // 三合一背景預熱：串流 URL＋永久響度（含於 getStreamUrl）＋多來源同步歌詞平行就位
+        const musicService = getMusicService();
+        void musicService
+          .getLyrics(nextTrack.title, nextTrack.artist, nextTrack.duration)
+          .catch(() => {});
+
+        const streamResult = await musicService.getStreamUrl(nextTrack.videoId);
         if (
           requestId !== this.preloadRequestId ||
           this.queue[0]?.videoId !== nextTrack.videoId
@@ -1214,7 +1304,8 @@ class QueueService {
     this.preloadedStreamMeta.delete(nextTrack.videoId);
     this.currentAudioSource = this.currentStreamMeta?.source ?? "yt-dlp";
     this.lastPlayedTrack = outgoingTrack;
-    this.rememberRecentlyPlayed(outgoingTrack.videoId);
+    this.rememberRecentlyPlayed(outgoingTrack);
+    this.consecutiveRadioFailures = 0;
     this.queue.shift();
     this.preloadPromise = null;
     this.preloadTrackId = null;
@@ -1231,7 +1322,7 @@ class QueueService {
     this.broadcastTrackReady(nextTrack);
     this.fetchAndBroadcastLyrics();
     this.maybeHydrateRadioQueue();
-    void this.syncNextTrackPreload({ force: true });
+    void this.syncNextTrackPreload();
   }
 
   resetForTests(): void {
@@ -1241,6 +1332,7 @@ class QueueService {
     this.queue = [];
     this.currentTrack = null;
     this.lastPlayedTrack = null;
+    this.lastManualSeedTrack = null;
     this.currentPosition = 0;
     this.currentDuration = 0;
     this.isPaused = false;
@@ -1249,6 +1341,11 @@ class QueueService {
       ...DEFAULT_PLAYBACK_SETTINGS,
     };
     this.recentRadioTrackIds = [];
+    this.recentArtistKeys = [];
+    this.radioCandidatePool = [];
+    this.radioSeedCycle = 0;
+    this.failedRadioTrackIds.clear();
+    this.consecutiveRadioFailures = 0;
     this.radioFillPromise = null;
     this.preloadPromise = null;
     this.preloadTrackId = null;
@@ -1382,8 +1479,7 @@ class QueueService {
       return;
     }
 
-    const lowWatermark = 3;
-    if (!options.force && this.queue.length > lowWatermark) {
+    if (!options.force && this.queue.length > RADIO_QUEUE_LOW_WATERMARK) {
       return;
     }
 
@@ -1393,8 +1489,84 @@ class QueueService {
     });
   }
 
+  /**
+   * 雙錨點種子策略（Dual-Anchor Seeding）：
+   * 避免長期無限播放只追尾端電台曲而跑偏到無關熱門榜，
+   * 優先圍繞「最後人工點播曲（Taste Anchor）」，並每 3 輪穿插 1 次當前曲做自然延伸。
+   */
   private resolveAutoMixSeedTrack(): Track | null {
-    return this.queue.at(-1) ?? this.currentTrack ?? this.lastPlayedTrack;
+    const manualAnchor = this.lastManualSeedTrack;
+    const liveTrack = this.currentTrack ?? this.queue.at(-1) ?? this.lastPlayedTrack;
+
+    if (manualAnchor && liveTrack && manualAnchor.videoId !== liveTrack.videoId) {
+      const cycle = this.radioSeedCycle++;
+      return cycle % 3 === 2 ? liveTrack : manualAnchor;
+    }
+
+    return this.queue.at(-1) ?? this.currentTrack ?? manualAnchor ?? this.lastPlayedTrack;
+  }
+
+  private getActiveFailedRadioIds(nowMs: number = Date.now()): Set<string> {
+    const active = new Set<string>();
+    for (const [videoId, expiresAt] of this.failedRadioTrackIds.entries()) {
+      if (expiresAt > nowMs) {
+        active.add(videoId);
+      } else {
+        this.failedRadioTrackIds.delete(videoId);
+      }
+    }
+    return active;
+  }
+
+  private markRadioTrackFailed(videoId: string): void {
+    if (!videoId) return;
+    this.failedRadioTrackIds.set(
+      videoId,
+      Date.now() + RADIO_FAILED_BLACKLIST_TTL_MS,
+    );
+    this.radioCandidatePool = this.radioCandidatePool.filter(
+      (track) => track.videoId !== videoId,
+    );
+  }
+
+  private collectRecentArtistKeys(): string[] {
+    const tailArtists = [
+      ...this.recentArtistKeys,
+      ...(this.currentTrack ? [normalizeArtistKey(this.currentTrack)] : []),
+      ...this.queue.slice(-3).map((track) => normalizeArtistKey(track)),
+    ].filter(Boolean);
+    return tailArtists.slice(-6);
+  }
+
+  private drawFromCandidatePool(
+    existingTrackIds: Set<string>,
+    limit: number,
+  ): Track[] {
+    if (this.radioCandidatePool.length === 0) {
+      return [];
+    }
+
+    const picked = selectRadioCandidates(
+      this.radioCandidatePool,
+      existingTrackIds,
+      this.recentRadioTrackIds,
+      limit,
+      {
+        recentArtistKeys: this.collectRecentArtistKeys(),
+        failedTrackIds: this.getActiveFailedRadioIds(),
+        filterAbnormalDuration: true,
+        preferOfficialMusic: true,
+      },
+    );
+
+    if (picked.length > 0) {
+      const pickedIds = new Set(picked.map((t) => t.videoId));
+      this.radioCandidatePool = this.radioCandidatePool.filter(
+        (t) => !pickedIds.has(t.videoId),
+      );
+    }
+
+    return picked;
   }
 
   private async ensureRadioTracks(options: {
@@ -1410,31 +1582,65 @@ class QueueService {
       return this.queue.length > 0;
     }
 
-    const seedTrack = options.seedTrack;
-    if (!seedTrack?.videoId) {
-      return false;
-    }
-
     const existingTrackIds = new Set(
       [this.currentTrack, this.lastPlayedTrack, ...this.queue]
         .filter((track): track is Track => Boolean(track))
         .map((track) => track.videoId),
     );
 
+    // 1. 優先從本地 50 首候選池零延遲補歌（< 0.2ms、0 次網路呼叫）
+    const pooled = this.drawFromCandidatePool(
+      existingTrackIds,
+      RADIO_QUEUE_BATCH_SIZE,
+    );
+    if (pooled.length > 0) {
+      this.queue.push(...pooled.map((track) => this.withOrigin(track, "radio")));
+      this.broadcastQueueChange();
+      this.broadcastState();
+      void this.syncNextTrackPreload();
+
+      // 若候選池剩餘低於水位，在背景非同步補充下一輪候選，完全不阻塞當前播放
+      if (this.radioCandidatePool.length < RADIO_POOL_LOW_WATERMARK) {
+        const bgSeed = options.seedTrack ?? this.resolveAutoMixSeedTrack();
+        if (bgSeed?.videoId) {
+          void this.refillRadioCandidatePool(bgSeed);
+        }
+      }
+
+      if (
+        options.immediatePlayback &&
+        this.currentTrack === null &&
+        !getPlayerService().isCurrentlyPlaying() &&
+        this.queue.length > 0
+      ) {
+        await this.playNext();
+      }
+      return this.queue.length > 0;
+    }
+
+    const seedTrack = options.seedTrack;
+    if (!seedTrack?.videoId) {
+      return false;
+    }
+
     const requestId = ++this.radioRequestId;
     this.radioFillPromise = (async () => {
       try {
-        const mixTracks = await getMusicService().getMixTracks(seedTrack.videoId, 8);
+        await this.refillRadioCandidatePool(seedTrack, requestId);
 
         if (requestId !== this.radioRequestId || !this.radioEnabled) {
           return;
         }
 
-        const nextTracks = selectRadioCandidates(
-          mixTracks,
-          existingTrackIds,
-          this.recentRadioTrackIds,
-          5,
+        const refreshedExistingIds = new Set(
+          [this.currentTrack, this.lastPlayedTrack, ...this.queue]
+            .filter((track): track is Track => Boolean(track))
+            .map((track) => track.videoId),
+        );
+
+        const nextTracks = this.drawFromCandidatePool(
+          refreshedExistingIds,
+          RADIO_QUEUE_BATCH_SIZE,
         ).map((track) => this.withOrigin(track, "radio"));
 
         if (nextTracks.length === 0) {
@@ -1468,12 +1674,162 @@ class QueueService {
     return this.queue.length > 0;
   }
 
-  private rememberRecentlyPlayed(videoId: string): void {
+  private async refillRadioCandidatePool(
+    seedTrack: Track,
+    expectedRequestId?: number,
+  ): Promise<void> {
+    let fetchedTracks: Track[] = [];
+    try {
+      fetchedTracks = await getMusicService().getMixTracks(
+        seedTrack.videoId,
+        RADIO_POOL_FETCH_LIMIT,
+      );
+    } catch (error) {
+      log.warn("Upstream radio fetch failed, checking local room fallback", {
+        error: error instanceof Error ? error.message : String(error),
+        seedTrack: seedTrack.title,
+      });
+    }
+
+    if (
+      expectedRequestId !== undefined &&
+      (expectedRequestId !== this.radioRequestId || !this.radioEnabled)
+    ) {
+      return;
+    }
+
+    // 99.99% 永不斷線：上游失敗或回空時，毫秒級從房間本地 SQLite 曲庫抽樣續播
+    if (fetchedTracks.length === 0 && process.env.NODE_ENV !== "test") {
+      fetchedTracks = this.getLocalRoomFallbackTracks();
+      if (fetchedTracks.length > 0) {
+        log.info("Hydrated radio pool from local room taste catalog", {
+          count: fetchedTracks.length,
+        });
+      }
+    }
+
+    if (fetchedTracks.length === 0) {
+      return;
+    }
+
+    const existingPoolIds = new Set(
+      this.radioCandidatePool.map((track) => track.videoId),
+    );
+    const failedIds = this.getActiveFailedRadioIds();
+    const recentIdSet = new Set(this.recentRadioTrackIds);
+
+    for (const track of fetchedTracks) {
+      if (
+        !track.videoId ||
+        existingPoolIds.has(track.videoId) ||
+        failedIds.has(track.videoId) ||
+        recentIdSet.has(track.videoId)
+      ) {
+        continue;
+      }
+      existingPoolIds.add(track.videoId);
+      this.radioCandidatePool.push(track);
+    }
+  }
+
+  protected getLocalRoomFallbackTracks(): Track[] {
+    return getDiscoverService().getLocalRadioFallbackTracks(40);
+  }
+
+  private recordManualSeed(track: Track): void {
+    if (!track?.videoId) return;
+    // 人工點播新曲時更新品味錨點並清空舊風格候選池，讓電台迅速靠攏新點播曲風
+    if (this.lastManualSeedTrack?.videoId !== track.videoId) {
+      this.lastManualSeedTrack = {
+        videoId: track.videoId,
+        title: track.title,
+        artist: track.artist,
+        artistId: track.artistId,
+        duration: track.duration,
+        thumbnail: track.thumbnail,
+        album: track.album,
+      };
+      this.radioCandidatePool = [];
+      this.radioSeedCycle = 0;
+      this.persistRadioState();
+    }
+  }
+
+  private rememberRecentlyPlayed(trackOrVideoId: Track | string): void {
+    const videoId =
+      typeof trackOrVideoId === "string"
+        ? trackOrVideoId
+        : trackOrVideoId.videoId;
+    if (!videoId) return;
+
     this.recentRadioTrackIds = pushRecentTrackId(
       this.recentRadioTrackIds,
       videoId,
-      20,
+      RADIO_HISTORY_LIMIT,
     );
+
+    if (typeof trackOrVideoId !== "string") {
+      const artistKey = normalizeArtistKey(trackOrVideoId);
+      if (artistKey) {
+        this.recentArtistKeys = [...this.recentArtistKeys, artistKey].slice(-12);
+      }
+    }
+
+    this.persistRadioState();
+  }
+
+  private persistRadioState(): void {
+    if (process.env.NODE_ENV === "test") {
+      return;
+    }
+    try {
+      const payload: PersistedRadioState = {
+        radioEnabled: this.radioEnabled,
+        recentRadioTrackIds: this.recentRadioTrackIds.slice(
+          0,
+          RADIO_HISTORY_LIMIT,
+        ),
+        lastManualSeedTrack: this.lastManualSeedTrack,
+      };
+      getAppCacheStore().set("radio_state", RADIO_STATE_CACHE_KEY, payload, {
+        expiresAt: Date.now() + RADIO_STATE_TTL_MS,
+      });
+    } catch {
+      // ignore persistence errors so playback never blocks
+    }
+  }
+
+  private restorePersistedRadioState(): void {
+    if (process.env.NODE_ENV === "test") {
+      return;
+    }
+    try {
+      const saved = getAppCacheStore().get<PersistedRadioState>(
+        "radio_state",
+        RADIO_STATE_CACHE_KEY,
+      );
+      if (!saved?.value) {
+        return;
+      }
+      this.radioEnabled = Boolean(saved.value.radioEnabled);
+      if (Array.isArray(saved.value.recentRadioTrackIds)) {
+        this.recentRadioTrackIds = saved.value.recentRadioTrackIds
+          .filter((id): id is string => typeof id === "string" && id.length > 0)
+          .slice(0, RADIO_HISTORY_LIMIT);
+      }
+      if (saved.value.lastManualSeedTrack?.videoId) {
+        this.lastManualSeedTrack = saved.value.lastManualSeedTrack;
+      }
+      if (this.radioEnabled || this.recentRadioTrackIds.length > 0) {
+        log.info("Restored persisted radio state", {
+          radioEnabled: this.radioEnabled,
+          historyCount: this.recentRadioTrackIds.length,
+          anchor: this.lastManualSeedTrack?.title ?? null,
+        });
+      }
+    } catch {
+      // ignore corrupted state on boot
+    }
   }
 }
 

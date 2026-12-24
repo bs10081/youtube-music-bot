@@ -203,24 +203,8 @@ export function initializeFoliaBridge(): void {
       if (track) {
         broadcastFolia({ event: "Track", data: toFoliaTrack(track) });
         broadcastFolia({ event: "PlayerProgressReplay", data: {} });
-        // 先同步清掉舊歌詞,再非同步補上新歌詞;
-        // fetch 期間可能又換歌,回來後比對 trackId 不符即丟棄
+        // 同步清空舊歌詞；新歌詞由 QueueService 單一取得後經 onLyricsChange 廣播，避免重複請求
         broadcastFolia({ event: "Lyric", data: buildFoliaLyric(track, []) });
-        queueService
-          .getLyrics()
-          .then((lyrics) => {
-            if (lastTrackId === trackId && lyrics.length > 0) {
-              broadcastFolia({
-                event: "Lyric",
-                data: buildFoliaLyric(track, lyrics),
-              });
-            }
-          })
-          .catch((error) => {
-            log.error("Folia bridge: failed to fetch lyrics on track change", {
-              error: error instanceof Error ? error.message : String(error),
-            });
-          });
       }
     }
     broadcastFolia({

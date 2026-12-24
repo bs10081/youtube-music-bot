@@ -68,6 +68,7 @@ describe("yt-dlp utilities", () => {
       );
     }
     expect(getMpvYtdlRawOptions()).toEqual([
+      "js-runtimes=bun",
       "extractor-args=[youtube:player_client=default]",
     ]);
   });
@@ -110,6 +111,8 @@ describe("yt-dlp utilities", () => {
       "-g",
       "-f",
       "bestaudio[format_id!$=-drc]/bestaudio/best",
+      "--js-runtimes",
+      "bun",
       "--extractor-args",
       "youtube:player_client=web",
       "--cookies",
@@ -117,6 +120,7 @@ describe("yt-dlp utilities", () => {
       "https://example.com/watch?v=1",
     ]);
     expect(getMpvYtdlRawOptions()).toEqual([
+      "js-runtimes=bun",
       "extractor-args=[youtube:player_client=web]",
       `cookies=${cookiesPath}`,
     ]);

@@ -27,7 +27,9 @@ import {
   getYtDlpFailureHint,
   getYtDlpMetadataArgs,
   parseYtDlpStreamUrlOutput,
+  resolveStreamCacheExpiresAt,
 } from "../utils/ytdlp.ts";
+import { __resetAppCacheStoreForTests, getAppCacheStore } from "./app-db.ts";
 import {
   parseYouTubeUrl,
   type ParsedYouTubeUrl,
@@ -40,24 +42,39 @@ if (!existsSync(cacheDir)) {
   mkdirSync(cacheDir, { recursive: true });
 }
 
-// 初始化 YouTube 客戶端
+// 初始化 YouTube 客戶端（單例 + 併發去重，避免多請求同時重複初始化）
 let ytClient: Innertube | null = null;
+let ytClientInFlight: Promise<Innertube> | null = null;
 
 async function getClient() {
-  if (!ytClient) {
+  if (ytClient) {
+    return ytClient;
+  }
+
+  if (ytClientInFlight) {
+    return ytClientInFlight;
+  }
+
+  ytClientInFlight = (async () => {
     Log.setLevel(Log.Level.ERROR);
     log.info("Initializing YouTube client");
 
-    ytClient = await Innertube.create({
-      retrieve_player: true,
+    // 抽流已由混合抽流管線處理，不下載無用的 base.js player（初始化快 3.1x）
+    const client = await Innertube.create({
+      retrieve_player: false,
       cache: new UniversalCache(true, cacheDir),
     });
 
+    ytClient = client;
     log.info("YouTube client initialized", {
-      hasPlayer: !!ytClient.session?.player,
+      retrievePlayer: false,
     });
-  }
-  return ytClient;
+    return client;
+  })().finally(() => {
+    ytClientInFlight = null;
+  });
+
+  return ytClientInFlight;
 }
 
 type MixPanelItem = {
@@ -965,7 +982,178 @@ function parseLrc(lrc: string): LyricLine[] {
   return lines.sort((a, b) => a.time - b.time);
 }
 
-const STREAM_URL_CACHE_TTL_MS = 10 * 60 * 1000;
+const SEARCH_CACHE_MAX_ENTRIES = 200;
+const SEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
+const LYRICS_CACHE_MAX_ENTRIES = 400;
+const LYRICS_FOUND_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const LYRICS_NOT_FOUND_TTL_MS = 24 * 60 * 60 * 1000;
+const STREAM_CACHE_MAX_ENTRIES = 300;
+const INNERTUBE_PLAYER_ENDPOINT =
+  "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
+const INNERTUBE_FASTPATH_COOLDOWN_MS = 15 * 60 * 1000;
+const INNERTUBE_FASTPATH_MAX_FAILURES = 3;
+const YOUTUBE_VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+
+type InnerTubeClientSpec = {
+  name: "IOS" | "ANDROID_VR";
+  clientName: string;
+  clientVersion: string;
+  userAgent: string;
+  osName?: string;
+  osVersion?: string;
+  deviceModel?: string;
+};
+
+const INNERTUBE_FASTPATH_CLIENTS: readonly InnerTubeClientSpec[] = [
+  {
+    name: "IOS",
+    clientName: "IOS",
+    clientVersion: "20.10.4",
+    userAgent:
+      "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+    osName: "iPhone",
+    osVersion: "18.3.2.22D82",
+    deviceModel: "iPhone16,2",
+  },
+  {
+    name: "ANDROID_VR",
+    clientName: "ANDROID_VR",
+    clientVersion: "1.61.48",
+    userAgent:
+      "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+    osName: "Android",
+    osVersion: "12L",
+    deviceModel: "Quest 3",
+  },
+];
+
+type InnerTubeAdaptiveFormat = {
+  itag?: number;
+  url?: string;
+  mimeType?: string;
+  bitrate?: number;
+  averageBitrate?: number;
+  audioQuality?: string;
+  isDrc?: boolean;
+  loudnessDb?: number;
+};
+
+type InnerTubePlayerPayload = {
+  playabilityStatus?: { status?: string; reason?: string };
+  streamingData?: { adaptiveFormats?: InnerTubeAdaptiveFormat[] };
+  playerConfig?: {
+    audioConfig?: {
+      loudnessDb?: number;
+      perceptualLoudnessDb?: number;
+      trackAbsoluteLoudnessLkfs?: number;
+    };
+  };
+};
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+  if (map.has(key)) {
+    map.delete(key);
+  }
+  map.set(key, value);
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function parseCodecFromMime(mimeType: string | undefined): string | undefined {
+  if (!mimeType) return undefined;
+  const codecMatch = /codecs="([^"]+)"/i.exec(mimeType);
+  if (codecMatch?.[1]) {
+    const raw = codecMatch[1].toLowerCase();
+    if (raw.includes("opus")) return "OPUS";
+    if (raw.includes("mp4a")) return "AAC";
+    return raw.toUpperCase();
+  }
+  if (mimeType.includes("webm")) return "OPUS";
+  if (mimeType.includes("mp4")) return "AAC";
+  return undefined;
+}
+
+function resolveLoudnessLkfs(
+  audioConfig:
+    | {
+        loudnessDb?: number;
+        perceptualLoudnessDb?: number;
+        trackAbsoluteLoudnessLkfs?: number;
+      }
+    | undefined,
+): { loudnessLkfs: number | null; loudnessDb: number | null } {
+  const loudnessDb =
+    typeof audioConfig?.loudnessDb === "number" &&
+    Number.isFinite(audioConfig.loudnessDb)
+      ? audioConfig.loudnessDb
+      : null;
+
+  if (
+    typeof audioConfig?.trackAbsoluteLoudnessLkfs === "number" &&
+    Number.isFinite(audioConfig.trackAbsoluteLoudnessLkfs)
+  ) {
+    return {
+      loudnessLkfs: audioConfig.trackAbsoluteLoudnessLkfs,
+      loudnessDb,
+    };
+  }
+
+  if (
+    typeof audioConfig?.perceptualLoudnessDb === "number" &&
+    Number.isFinite(audioConfig.perceptualLoudnessDb)
+  ) {
+    return {
+      loudnessLkfs: audioConfig.perceptualLoudnessDb,
+      loudnessDb,
+    };
+  }
+
+  if (loudnessDb !== null) {
+    // YouTube loudnessDb 是相對於 -14 LUFS 的偏移量
+    return {
+      loudnessLkfs: -14 + loudnessDb,
+      loudnessDb,
+    };
+  }
+
+  return { loudnessLkfs: null, loudnessDb: null };
+}
+
+function selectBestAudioFormat(
+  formats: InnerTubeAdaptiveFormat[],
+): InnerTubeAdaptiveFormat | null {
+  const directAudio = formats.filter(
+    (fmt) =>
+      typeof fmt.url === "string" &&
+      fmt.url.startsWith("https://") &&
+      typeof fmt.mimeType === "string" &&
+      fmt.mimeType.startsWith("audio/"),
+  );
+
+  if (directAudio.length === 0) {
+    return null;
+  }
+
+  // 優先非 DRC，再依 opus 優先與高碼率排序
+  const nonDrc = directAudio.filter((fmt) => !fmt.isDrc);
+  const pool = nonDrc.length > 0 ? nonDrc : directAudio;
+
+  return (
+    [...pool].sort((left, right) => {
+      const leftOpus = left.mimeType?.includes("opus") ? 1 : 0;
+      const rightOpus = right.mimeType?.includes("opus") ? 1 : 0;
+      if (leftOpus !== rightOpus) {
+        return rightOpus - leftOpus;
+      }
+      const leftRate = left.averageBitrate ?? left.bitrate ?? 0;
+      const rightRate = right.averageBitrate ?? right.bitrate ?? 0;
+      return rightRate - leftRate;
+    })[0] ?? null
+  );
+}
 
 export type YtDlpCommandResult = {
   stdout: string;
@@ -994,21 +1182,34 @@ export class YtDlpCommandError extends Error {
 }
 
 class MusicService {
-  private searchCache = new Map<string, SearchResult[]>();
-  private lyricsCache = new Map<string, LyricLine[]>();
+  private searchCache = new Map<
+    string,
+    { results: SearchResult[]; expiresAt: number }
+  >();
+  private lyricsCache = new Map<
+    string,
+    { lines: LyricLine[]; expiresAt: number }
+  >();
+  private lyricsInFlight = new Map<string, Promise<LyricLine[]>>();
   private streamUrlCache = new Map<
     string,
     { result: StreamUrlResult; expiresAt: number }
   >();
   private streamUrlInFlight = new Map<string, Promise<StreamUrlResult>>();
+  private fastPathConsecutiveFailures = 0;
+  private fastPathDisabledUntil = 0;
 
   async search(query: string, limit: number = 20): Promise<SearchResult[]> {
     const normalizedQuery = query.trim();
     const cacheKey = `${normalizedQuery}:${limit}`;
     const collectionTrackLimit = 200;
 
-    if (this.searchCache.has(cacheKey)) {
-      return this.searchCache.get(cacheKey)!;
+    const cachedSearch = this.searchCache.get(cacheKey);
+    if (cachedSearch && cachedSearch.expiresAt > Date.now()) {
+      return cachedSearch.results;
+    }
+    if (cachedSearch) {
+      this.searchCache.delete(cacheKey);
     }
 
     try {
@@ -1019,7 +1220,15 @@ class MusicService {
           collectionTrackLimit,
         );
         if (resolvedResults.length > 0) {
-          this.searchCache.set(cacheKey, resolvedResults);
+          setBoundedMap(
+            this.searchCache,
+            cacheKey,
+            {
+              results: resolvedResults,
+              expiresAt: Date.now() + SEARCH_CACHE_TTL_MS,
+            },
+            SEARCH_CACHE_MAX_ENTRIES,
+          );
           log.info("URL search completed", {
             query: normalizedQuery,
             resultCount: resolvedResults.length,
@@ -1033,7 +1242,15 @@ class MusicService {
       }
 
       const keywordResults = await this.searchByKeyword(normalizedQuery, limit);
-      this.searchCache.set(cacheKey, keywordResults);
+      setBoundedMap(
+        this.searchCache,
+        cacheKey,
+        {
+          results: keywordResults,
+          expiresAt: Date.now() + SEARCH_CACHE_TTL_MS,
+        },
+        SEARCH_CACHE_MAX_ENTRIES,
+      );
       log.info("Search completed", {
         query: normalizedQuery,
         resultCount: keywordResults.length,
@@ -1312,50 +1529,99 @@ class MusicService {
     artistName: string,
     duration?: number,
   ): Promise<LyricLine[]> {
-    const cacheKey = `${trackName}::${artistName}`;
+    const cacheKey = `${trackName.trim().toLowerCase()}::${artistName.trim().toLowerCase()}`;
+    const now = Date.now();
 
-    if (this.lyricsCache.has(cacheKey)) {
-      return this.lyricsCache.get(cacheKey)!;
+    const memoryHit = this.lyricsCache.get(cacheKey);
+    if (memoryHit && memoryHit.expiresAt > now) {
+      return memoryHit.lines;
+    }
+    if (memoryHit) {
+      this.lyricsCache.delete(cacheKey);
     }
 
-    try {
-      const params = new URLSearchParams({
-        track_name: trackName,
-        artist_name: artistName,
-        ...(duration ? { duration: String(Math.round(duration)) } : {}),
-      });
-
-      const response = await fetch(
-        `https://lrclib.net/api/get?${params.toString()}`,
+    const persistentHit = getAppCacheStore().get<LyricLine[]>(
+      "lyrics",
+      cacheKey,
+      now,
+    );
+    if (persistentHit) {
+      setBoundedMap(
+        this.lyricsCache,
+        cacheKey,
+        { lines: persistentHit.value, expiresAt: persistentHit.expiresAt },
+        LYRICS_CACHE_MAX_ENTRIES,
       );
-
-      if (!response.ok) {
-        if (response.status === 404) {
-          log.debug("No lyrics found", { trackName, artistName });
-          this.lyricsCache.set(cacheKey, []);
-          return [];
-        }
-        throw new Error(`LRCLIB API error: ${response.status}`);
-      }
-
-      const data = (await response.json()) as {
-        syncedLyrics?: string;
-        plainLyrics?: string;
-      };
-
-      const lyrics = data.syncedLyrics ? parseLrc(data.syncedLyrics) : [];
-
-      this.lyricsCache.set(cacheKey, lyrics);
-      log.info("Lyrics loaded", { trackName, syncedLines: lyrics.length });
-      return lyrics;
-    } catch (error) {
-      log.error("Failed to fetch lyrics", {
-        error: error instanceof Error ? error.message : String(error),
-        trackName,
-      });
-      this.lyricsCache.set(cacheKey, []);
-      return [];
+      return persistentHit.value;
     }
+
+    const inFlight = this.lyricsInFlight.get(cacheKey);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const request = (async (): Promise<LyricLine[]> => {
+      try {
+        const params = new URLSearchParams({
+          track_name: trackName,
+          artist_name: artistName,
+          ...(duration ? { duration: String(Math.round(duration)) } : {}),
+        });
+
+        const response = await fetch(
+          `https://lrclib.net/api/get?${params.toString()}`,
+          { signal: AbortSignal.timeout(8000) },
+        );
+
+        if (!response.ok) {
+          if (response.status === 404) {
+            log.debug("No lyrics found", { trackName, artistName });
+            const expiresAt = Date.now() + LYRICS_NOT_FOUND_TTL_MS;
+            setBoundedMap(
+              this.lyricsCache,
+              cacheKey,
+              { lines: [], expiresAt },
+              LYRICS_CACHE_MAX_ENTRIES,
+            );
+            getAppCacheStore().set("lyrics", cacheKey, [], { expiresAt });
+            return [];
+          }
+          // 5xx / 429 為暫時錯誤，絕不寫入負快取以免永久喪失歌詞
+          throw new Error(`LRCLIB API error: ${response.status}`);
+        }
+
+        const data = (await response.json()) as {
+          syncedLyrics?: string;
+          plainLyrics?: string;
+        };
+
+        const lyrics = data.syncedLyrics ? parseLrc(data.syncedLyrics) : [];
+        const expiresAt =
+          Date.now() +
+          (lyrics.length > 0 ? LYRICS_FOUND_TTL_MS : LYRICS_NOT_FOUND_TTL_MS);
+
+        setBoundedMap(
+          this.lyricsCache,
+          cacheKey,
+          { lines: lyrics, expiresAt },
+          LYRICS_CACHE_MAX_ENTRIES,
+        );
+        getAppCacheStore().set("lyrics", cacheKey, lyrics, { expiresAt });
+        log.info("Lyrics loaded", { trackName, syncedLines: lyrics.length });
+        return lyrics;
+      } catch (error) {
+        log.error("Failed to fetch lyrics", {
+          error: error instanceof Error ? error.message : String(error),
+          trackName,
+        });
+        return [];
+      } finally {
+        this.lyricsInFlight.delete(cacheKey);
+      }
+    })();
+
+    this.lyricsInFlight.set(cacheKey, request);
+    return request;
   }
 
   async getAlbum(albumId: string): Promise<AlbumDetails | null> {
@@ -1603,14 +1869,15 @@ class MusicService {
   }
 
   /**
-   * 獲取直接串流 URL
-   *
-   * 使用 yt-dlp 解析音訊，保留快取與相同影片的併發去重。
-   * 若直連播放失敗，queue.service.ts 再改由 mpv ytdl hook 重新解析。
+   * 獲取直接串流 URL（三層混合抽流架構）
+   * - L0: 記憶體 + SQLite 持久快取（依簽章 URL 實際 expire 動態設 TTL，最長 ~5.5 小時）
+   * - L1: InnerTube /player 直連快速路徑（~96ms，含 YouTube 預計算 LUFS 響度，附自動熔斷）
+   * - L2: yt-dlp --js-runtimes bun 權威備援（支援所有需 EJS / cookies 的影片）
    */
   async getStreamUrl(videoId: string): Promise<StreamUrlResult> {
+    const now = Date.now();
     const cachedEntry = this.streamUrlCache.get(videoId);
-    if (cachedEntry && cachedEntry.expiresAt > Date.now()) {
+    if (cachedEntry && cachedEntry.expiresAt > now) {
       return {
         ...cachedEntry.result,
       };
@@ -1620,6 +1887,26 @@ class MusicService {
       this.streamUrlCache.delete(videoId);
     }
 
+    const persistentEntry = getAppCacheStore().get<StreamUrlResult>(
+      "stream_url",
+      videoId,
+      now,
+    );
+    if (persistentEntry) {
+      setBoundedMap(
+        this.streamUrlCache,
+        videoId,
+        {
+          result: persistentEntry.value,
+          expiresAt: persistentEntry.expiresAt,
+        },
+        STREAM_CACHE_MAX_ENTRIES,
+      );
+      return {
+        ...persistentEntry.value,
+      };
+    }
+
     const inFlight = this.streamUrlInFlight.get(videoId);
     if (inFlight) {
       return inFlight.then((result) => ({ ...result }));
@@ -1627,10 +1914,18 @@ class MusicService {
 
     const request = this.extractStreamUrl(videoId)
       .then((result) => {
-        this.streamUrlCache.set(videoId, {
-          result,
-          expiresAt: Date.now() + STREAM_URL_CACHE_TTL_MS,
-        });
+        const expiresAt =
+          result.expiresAt ?? resolveStreamCacheExpiresAt(result.url);
+        setBoundedMap(
+          this.streamUrlCache,
+          videoId,
+          {
+            result,
+            expiresAt,
+          },
+          STREAM_CACHE_MAX_ENTRIES,
+        );
+        getAppCacheStore().set("stream_url", videoId, result, { expiresAt });
         return result;
       })
       .finally(() => {
@@ -1641,14 +1936,181 @@ class MusicService {
     return request.then((result) => ({ ...result }));
   }
 
+  private isInnerTubeFastPathAvailable(videoId: string): boolean {
+    if (process.env.DISABLE_INNERTUBE_FASTPATH === "1") {
+      return false;
+    }
+    if (!YOUTUBE_VIDEO_ID_PATTERN.test(videoId)) {
+      return false;
+    }
+    if (Date.now() < this.fastPathDisabledUntil) {
+      return false;
+    }
+    return true;
+  }
+
+  private async probeDirectStreamReachable(url: string): Promise<boolean> {
+    try {
+      // 模擬 mpv 實際開流的無 Range GET（收到標頭即取消 body 零浪費），
+      // 確保會對無 Range 回 403 的曲目直接退回 L2 而不誤交給 mpv
+      const res = await fetch(url, {
+        method: "GET",
+        signal: AbortSignal.timeout(2500),
+      });
+      await res.body?.cancel().catch(() => {});
+      const contentType = res.headers.get("content-type") ?? "";
+      return (
+        (res.status === 200 || res.status === 206) &&
+        contentType.startsWith("audio/")
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private async fetchInnerTubePlayer(
+    videoId: string,
+    spec: InnerTubeClientSpec,
+  ): Promise<InnerTubePlayerPayload | null> {
+    try {
+      const response = await fetch(INNERTUBE_PLAYER_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": spec.userAgent,
+        },
+        body: JSON.stringify({
+          videoId,
+          contentCheckOk: true,
+          racyCheckOk: true,
+          context: {
+            client: {
+              clientName: spec.clientName,
+              clientVersion: spec.clientVersion,
+              ...(spec.osName ? { osName: spec.osName } : {}),
+              ...(spec.osVersion ? { osVersion: spec.osVersion } : {}),
+              ...(spec.deviceModel ? { deviceModel: spec.deviceModel } : {}),
+              hl: "zh-TW",
+              gl: "TW",
+            },
+          },
+        }),
+        signal: AbortSignal.timeout(4000),
+      });
+
+      if (!response.ok) {
+        return null;
+      }
+
+      return (await response.json()) as InnerTubePlayerPayload;
+    } catch {
+      return null;
+    }
+  }
+
+  private async extractStreamUrlViaInnerTube(
+    videoId: string,
+  ): Promise<{ stream: StreamUrlResult | null; loudnessLkfs: number | null; loudnessDb: number | null }> {
+    let discoveredLoudnessLkfs: number | null = null;
+    let discoveredLoudnessDb: number | null = null;
+
+    for (const spec of INNERTUBE_FASTPATH_CLIENTS) {
+      const payload = await this.fetchInnerTubePlayer(videoId, spec);
+      if (!payload) {
+        continue;
+      }
+
+      const loudness = resolveLoudnessLkfs(payload.playerConfig?.audioConfig);
+      if (loudness.loudnessLkfs !== null && discoveredLoudnessLkfs === null) {
+        discoveredLoudnessLkfs = loudness.loudnessLkfs;
+        discoveredLoudnessDb = loudness.loudnessDb;
+      }
+
+      if (payload.playabilityStatus?.status !== "OK") {
+        continue;
+      }
+
+      const bestFormat = selectBestAudioFormat(
+        payload.streamingData?.adaptiveFormats ?? [],
+      );
+      if (!bestFormat?.url) {
+        continue;
+      }
+
+      const reachable = await this.probeDirectStreamReachable(bestFormat.url);
+      if (!reachable) {
+        log.debug("InnerTube fast-path URL failed Range 206 probe", {
+          videoId,
+          client: spec.name,
+        });
+        continue;
+      }
+
+      this.fastPathConsecutiveFailures = 0;
+      const expiresAt = resolveStreamCacheExpiresAt(bestFormat.url);
+      log.info("Stream URL obtained via InnerTube fast-path", {
+        videoId,
+        client: spec.name,
+        codec: parseCodecFromMime(bestFormat.mimeType),
+        bitrate: bestFormat.averageBitrate ?? bestFormat.bitrate,
+        loudnessLkfs: discoveredLoudnessLkfs,
+      });
+
+      return {
+        stream: {
+          url: bestFormat.url,
+          source: "youtubei",
+          bitrate: bestFormat.averageBitrate ?? bestFormat.bitrate,
+          codec: parseCodecFromMime(bestFormat.mimeType),
+          loudnessLkfs: discoveredLoudnessLkfs,
+          loudnessDb: discoveredLoudnessDb,
+          expiresAt,
+          cached: false,
+        },
+        loudnessLkfs: discoveredLoudnessLkfs,
+        loudnessDb: discoveredLoudnessDb,
+      };
+    }
+
+    this.fastPathConsecutiveFailures += 1;
+    if (this.fastPathConsecutiveFailures >= INNERTUBE_FASTPATH_MAX_FAILURES) {
+      this.fastPathDisabledUntil = Date.now() + INNERTUBE_FASTPATH_COOLDOWN_MS;
+      log.warn("InnerTube fast-path circuit breaker opened; routing directly to yt-dlp", {
+        cooldownMinutes: INNERTUBE_FASTPATH_COOLDOWN_MS / 60_000,
+      });
+    }
+
+    return {
+      stream: null,
+      loudnessLkfs: discoveredLoudnessLkfs,
+      loudnessDb: discoveredLoudnessDb,
+    };
+  }
+
   private async extractStreamUrl(videoId: string): Promise<StreamUrlResult> {
-    // youtubei.js is used for metadata/search, not remote player-script evaluation.
-    // Let the maintained yt-dlp extractor choose a working YouTube client.
+    let loudnessLkfs: number | null = null;
+    let loudnessDb: number | null = null;
+
+    if (this.isInnerTubeFastPathAvailable(videoId)) {
+      const fastResult = await this.extractStreamUrlViaInnerTube(videoId);
+      if (fastResult.stream) {
+        return fastResult.stream;
+      }
+      loudnessLkfs = fastResult.loudnessLkfs;
+      loudnessDb = fastResult.loudnessDb;
+    }
+
+    // L2 權威備援：yt-dlp --js-runtimes bun（零 eval，完整相容 EJS / cookies）
     log.info("Extracting stream URL via yt-dlp", { videoId });
     const url = await this.getStreamUrlViaYtDlp(
       `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
     );
-    return { url, source: "yt-dlp" };
+    const result: StreamUrlResult = { url, source: "yt-dlp" };
+    if (loudnessLkfs !== null) {
+      result.loudnessLkfs = loudnessLkfs;
+      result.loudnessDb = loudnessDb;
+    }
+    return result;
   }
 
   private async getStreamUrlViaYtDlp(url: string): Promise<string> {
@@ -1819,4 +2281,6 @@ export function getMusicService(): MusicService {
 export function __resetMusicServiceForTests(): void {
   musicServiceInstance = null;
   ytClient = null;
+  ytClientInFlight = null;
+  __resetAppCacheStoreForTests();
 }

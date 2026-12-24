@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { serveStatic } from "hono/bun";
@@ -25,8 +26,6 @@ type SocketData = {
 
 const app = new Hono();
 
-// CORS_ORIGIN:逗號分隔的允許來源白名單(例如 "https://music.example.com,http://192.168.1.10:3000")。
-// 未設定時退回開放 origin,但不可與 credentials 並用(W3C 規範禁止 "*" + credentials 組合)。
 function resolveCorsOrigins(): string[] | null {
   const raw = process.env.CORS_ORIGIN?.trim();
   if (!raw) {
@@ -42,44 +41,66 @@ function resolveCorsOrigins(): string[] | null {
 
 const corsOrigins = resolveCorsOrigins();
 
-// 添加 CORS 支持（必須放在 serveStatic 之前）
 app.use(
   "/*",
   cors(
     corsOrigins
       ? {
           origin: corsOrigins,
-          allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+          allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
           allowHeaders: ["Content-Type", "Authorization"],
           credentials: true,
         }
       : {
           origin: "*",
-          allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+          allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
           allowHeaders: ["Content-Type", "Authorization"],
         },
   ),
 );
 
-// 提供靜態檔案
-// 生產環境使用 frontend/dist，開發環境使用 public
-const staticRoot =
-  process.env.NODE_ENV === "production" ? "./frontend/dist" : "./public";
-app.use("/*", serveStatic({ root: staticRoot }));
-
-// API 路由
+// API 路由優先於靜態資源與 SPA fallback
 app.route("/api", api);
 
-// WebSocket 路由（Bun 原生支援）
+// 單一前端靜態資源（已移除舊版 public/ HTML5 介面）
+const staticRoot = "./frontend/dist";
+
+// Hashed assets 永久快取
+app.use("/assets/*", async (c, next) => {
+  await next();
+  if (c.res.status === 200) {
+    c.header("Cache-Control", "public, max-age=31536000, immutable");
+  }
+});
+
+app.use("/*", serveStatic({ root: staticRoot }));
+
+// SPA 歷史路由 fallback（支援 /stage、/discover、/library、/player 等直開深連結）
+app.get("*", async (c) => {
+  const indexPath = `${staticRoot}/index.html`;
+  if (!existsSync(indexPath)) {
+    return c.text(
+      "Frontend bundle not built yet. Run `npm run dev:frontend` for dev or `npm run build:frontend` for production.",
+      404,
+    );
+  }
+  const file = Bun.file(indexPath);
+  return new Response(file, {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-cache",
+    },
+  });
+});
+
 export function createServer() {
-  // 初始化 WebSocket 廣播
   initializeWebSocket();
 
-  // Folia Now Playing bridge(選配,獨立 port,預設關閉)
   if (isFoliaBridgeEnabled()) {
     initializeFoliaBridge();
     startFoliaServer();
   }
+
   const configuredPort = Number.parseInt(process.env.PORT || "3000", 10);
   const port = Number.isFinite(configuredPort) ? configuredPort : 3000;
   const hostname = process.env.HOST?.trim() || undefined;
@@ -88,7 +109,6 @@ export function createServer() {
     port,
     hostname,
     fetch(req, server) {
-      // WebSocket 升級
       const url = new URL(req.url);
       if (url.pathname === "/ws") {
         const success = server.upgrade(req, {
@@ -108,7 +128,6 @@ export function createServer() {
           : new Response("WebSocket upgrade failed", { status: 500 });
       }
 
-      // 一般 HTTP 請求
       return app.fetch(req, server);
     },
     websocket: {
@@ -117,7 +136,6 @@ export function createServer() {
           handleSyncWebSocketOpen(ws);
           return;
         }
-
         handleWebSocketOpen(ws);
       },
       message(ws, message) {
@@ -125,7 +143,6 @@ export function createServer() {
           handleSyncWebSocketMessage(ws, message.toString());
           return;
         }
-
         handleWebSocketMessage(ws, message.toString());
       },
       close(ws) {
@@ -133,7 +150,6 @@ export function createServer() {
           handleSyncWebSocketClose(ws);
           return;
         }
-
         handleWebSocketClose(ws);
       },
     },

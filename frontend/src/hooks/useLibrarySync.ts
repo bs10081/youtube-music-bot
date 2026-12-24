@@ -6,8 +6,13 @@ import { toSyncedLibraryPayload } from "@/utils/librarySync";
 import { getWebSocketUrl } from "@/utils/websocket-url";
 import type { SyncSessionDevice, SyncedLibraryPayload } from "@/types/library";
 
-const SNAPSHOT_SYNC_DEBOUNCE_MS = 400;
+const SNAPSHOT_SYNC_DEBOUNCE_MS = 500;
 
+/**
+ * 修正歷史同步風暴根因：
+ * 1. bootstrap 只於 (ready, currentDeviceId) 就緒時執行一次（不再依賴 syncSessionId / deviceToken / profileName 觸發遞迴迴圈）
+ * 2. 曲庫快照持久化於伺服器 SQLite（/ws/sync + 離線啟動即下發），兩台裝置不同時在線也能同步
+ */
 export function useLibrarySync(): void {
   const [socketAttempt, setSocketAttempt] = useState(0);
   const snapshot = useLibraryStore((state) => state.snapshot);
@@ -26,8 +31,7 @@ export function useLibrarySync(): void {
   const snapshotSyncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttemptsRef = useRef(0);
   const lastSentPayloadRef = useRef<string | null>(null);
-  const lastRegisteredSessionRef = useRef<string | null>(null);
-  const recoveryAttemptKeyRef = useRef<string | null>(null);
+  const bootstrappedDeviceRef = useRef<string | null>(null);
 
   const currentDevice = getCurrentDevice(snapshot);
   const currentDeviceId = currentDevice?.id ?? null;
@@ -65,30 +69,26 @@ export function useLibrarySync(): void {
     );
   };
 
+  // Bootstrap 僅在裝置首次就緒時跑一次（杜絕每次 applySyncSession 觸發無窮迴圈）
   useEffect(() => {
-    if (
-      !ready ||
-      !snapshot ||
-      !currentDeviceId
-    ) {
+    if (!ready || !currentDeviceId) {
       return;
     }
 
-    const sessionId = snapshotSessionId;
-    const deviceToken = snapshotDeviceToken;
-    const profileId = snapshotProfileId;
-    const deviceId = currentDeviceId;
-    const recoveryKey = `${sessionId ?? "new"}:${deviceId}:${deviceToken ?? "none"}`;
+    if (bootstrappedDeviceRef.current === currentDeviceId) {
+      return;
+    }
+    bootstrappedDeviceRef.current = currentDeviceId;
 
     let cancelled = false;
 
     async function bootstrapSyncSession() {
+      const current = useLibraryStore.getState().snapshot;
+      if (!current) return;
+
       setSyncStatus("connecting", { error: null });
       const runtimeDevice = await detectDeviceInfo();
-
-      if (cancelled) {
-        return;
-      }
+      if (cancelled) return;
 
       await refreshCurrentDevice({
         kind: runtimeDevice.kind,
@@ -96,53 +96,56 @@ export function useLibrarySync(): void {
         metadata: runtimeDevice.metadata,
       });
 
-      const response = await api.createSyncSession({
-        sessionId,
-        deviceToken,
-        profileId,
-        profileName: snapshotProfileName,
-        device: {
-          id: deviceId,
-          name: runtimeDevice.legacyName,
-          kind: runtimeDevice.kind,
-          reportedName: runtimeDevice.reportedName,
-          metadata: runtimeDevice.metadata,
-        },
+      const devicePayload = {
+        id: current.deviceId,
+        name: runtimeDevice.legacyName,
+        kind: runtimeDevice.kind,
+        reportedName: runtimeDevice.reportedName,
+        metadata: runtimeDevice.metadata,
+      };
+
+      let response = await api.createSyncSession({
+        sessionId: current.syncSessionId,
+        deviceToken: current.syncDeviceToken,
+        profileId: current.profileId,
+        profileName: current.profileName,
+        device: devicePayload,
       });
 
-      if (cancelled) {
-        return;
+      if (cancelled) return;
+
+      // 若舊 session 已失效，單次安全重建（絕不遞迴重試）
+      if (
+        !response.success &&
+        current.syncSessionId &&
+        (response.code === "SYNC_SESSION_NOT_FOUND" ||
+          response.code === "SYNC_REPAIR_REQUIRED")
+      ) {
+        await removeSyncSession();
+        response = await api.createSyncSession({
+          sessionId: null,
+          deviceToken: null,
+          profileId: current.profileId,
+          profileName: current.profileName,
+          device: devicePayload,
+        });
       }
 
-      if (!response.success || !response.data) {
-        if (
-          sessionId &&
-          (response.code === "SYNC_SESSION_NOT_FOUND" ||
-            response.code === "SYNC_REPAIR_REQUIRED") &&
-          recoveryAttemptKeyRef.current !== recoveryKey
-        ) {
-          recoveryAttemptKeyRef.current = recoveryKey;
-          lastRegisteredSessionRef.current = null;
-          await removeSyncSession();
-          setSyncStatus("error", {
-            error: "同步裝置需要重新配對，已建立新的本機 session",
-          });
-          return;
-        }
+      if (cancelled) return;
 
+      if (!response.success || !response.data) {
         setSyncStatus("error", {
           error: response.error || "無法建立同步 session",
         });
         return;
       }
 
-      recoveryAttemptKeyRef.current = null;
       await applySyncSession({
         ...response.data,
         pairCode: response.data.pairCode,
         profileName:
           String((response.data as { profileName?: unknown }).profileName ?? "").trim() ||
-          snapshotProfileName,
+          current.profileName,
       });
     }
 
@@ -158,45 +161,24 @@ export function useLibrarySync(): void {
     refreshCurrentDevice,
     removeSyncSession,
     setSyncStatus,
-    snapshotProfileName,
-    snapshot?.profileId,
-    snapshot?.syncDeviceToken,
-    snapshot?.syncSessionId,
   ]);
 
+  // WebSocket 同步通道（只依賴 sessionId / deviceToken / currentDeviceId）
   useEffect(() => {
-    if (
-      !ready ||
-      !snapshotSessionId ||
-      !snapshotDeviceToken ||
-      !currentDeviceId
-    ) {
+    if (!ready || !snapshotSessionId || !snapshotDeviceToken || !currentDeviceId) {
       return;
     }
 
     const ws = new WebSocket(getWebSocketUrl("/ws/sync"));
     let closedIntentionally = false;
     socketRef.current = ws;
-    setSyncStatus("connecting", { error: null });
 
     ws.onopen = () => {
       reconnectAttemptsRef.current = 0;
 
       void (async () => {
         const runtimeDevice = await detectDeviceInfo();
-        if (closedIntentionally || ws.readyState !== WebSocket.OPEN) {
-          return;
-        }
-
-        await refreshCurrentDevice({
-          kind: runtimeDevice.kind,
-          reportedName: runtimeDevice.reportedName,
-          metadata: runtimeDevice.metadata,
-        });
-
-        if (closedIntentionally || ws.readyState !== WebSocket.OPEN) {
-          return;
-        }
+        if (closedIntentionally || ws.readyState !== WebSocket.OPEN) return;
 
         ws.send(
           JSON.stringify({
@@ -219,21 +201,9 @@ export function useLibrarySync(): void {
 
         switch (message.type) {
           case "sync_registered":
-            lastRegisteredSessionRef.current = String(message.sessionId ?? "");
-            void applySyncSession({
-              sessionId: String(message.sessionId ?? ""),
-              pairCode: String(message.pairCode ?? ""),
-              profileId: String(message.profileId ?? snapshotProfileId ?? ""),
-              profileName:
-                String(message.profileName ?? snapshotProfileName ?? "").trim() ||
-                "未命名使用者",
-              deviceToken: String(
-                message.deviceToken ?? snapshotDeviceToken ?? "",
-              ),
-              devices: Array.isArray(message.devices)
-                ? (message.devices as SyncSessionDevice[])
-                : [],
-            });
+            if (Array.isArray(message.devices)) {
+              void updatePairedDevices(message.devices as SyncSessionDevice[]);
+            }
             setSyncStatus("connected", {
               pairCode: String(message.pairCode ?? ""),
               error: null,
@@ -258,7 +228,6 @@ export function useLibrarySync(): void {
             break;
 
           case "sync_revoked":
-            lastRegisteredSessionRef.current = null;
             void removeSyncSession().then(() => {
               setSyncStatus("error", {
                 error: "此裝置已被移出同步 session，請重新配對",
@@ -283,22 +252,13 @@ export function useLibrarySync(): void {
             break;
         }
       } catch {
-        setSyncStatus("error", {
-          error: "同步訊息解析失敗",
-        });
+        setSyncStatus("error", { error: "同步訊息解析失敗" });
       }
     };
 
     ws.onclose = () => {
       socketRef.current = null;
-
-      if (closedIntentionally) {
-        return;
-      }
-
-      if (lastRegisteredSessionRef.current !== snapshotSessionId) {
-        return;
-      }
+      if (closedIntentionally) return;
 
       if (reconnectAttemptsRef.current >= 5) {
         setSyncStatus("error", { error: "同步連線中斷" });
@@ -309,7 +269,6 @@ export function useLibrarySync(): void {
       reconnectAttemptsRef.current += 1;
       reconnectTimeoutRef.current = setTimeout(() => {
         setSyncStatus("connecting", { error: null });
-        lastRegisteredSessionRef.current = null;
         setSocketAttempt((attempt) => attempt + 1);
       }, delay);
     };
@@ -328,11 +287,9 @@ export function useLibrarySync(): void {
       }
     };
   }, [
-    applySyncSession,
     currentDeviceId,
     mergeRemoteSnapshot,
     ready,
-    refreshCurrentDevice,
     removeSyncSession,
     setSyncStatus,
     snapshotDeviceToken,
@@ -340,10 +297,11 @@ export function useLibrarySync(): void {
     snapshotProfileName,
     snapshotSessionId,
     socketAttempt,
-    updateProfileName,
     updatePairedDevices,
+    updateProfileName,
   ]);
 
+  // 曲庫異動時防抖推送並由伺服器 SQLite 持久化
   useEffect(() => {
     if (
       !ready ||

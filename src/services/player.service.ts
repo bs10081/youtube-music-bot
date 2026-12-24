@@ -30,6 +30,8 @@ type PlayerSession = {
   source: SessionSource;
   volumeMultiplier: number;
   targetVolume: number;
+  loudnessLkfs: number | null;
+  appliedGainDb: number | null;
   duration: number | null;
   process: ChildProcess;
   ipcSocket: Socket | null;
@@ -40,19 +42,58 @@ type PlayerSession = {
   ready: boolean;
   trackId: string | null;
   confirmation: SessionConfirmation | null;
+  reusedDeck?: boolean;
 };
 
-const CROSSFADE_TICK_MS = 100;
+const CROSSFADE_TICK_MS = 50;
 const RETIRING_STOP_GRACE_MS = 180;
 const SESSION_VOLUME_RETRY_DELAY_MS = 120;
 const MAX_USER_VOLUME = 100;
 const MAX_SESSION_VOLUME = 200;
 const MAX_TRACK_VOLUME_MULTIPLIER = 1;
-// loudnorm 單趟動態模式:以 EBU R128 把每首歌拉向 -14 LUFS(串流平台標準),
-// 偏 loud 的 master 會被壓下來、安靜曲目會被拉上去,跨曲聽感一致;
-// 單趟模式內部以 192kHz 運算,尾端 aresample 避免把 192kHz 推給音訊裝置。
+const TARGET_LOUDNESS_LUFS = -14;
+const MIN_STATIC_GAIN_DB = -16;
+const MAX_STATIC_GAIN_DB = 6;
+// 備援濾鏡：當影片無 YouTube 預計算 LUFS 元資料時退回 EBU R128 單趟正規化
 const VOLUME_NORMALIZATION_FILTER =
   "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000";
+
+export function computeStaticLoudnessGainDb(
+  loudnessLkfs: number | null | undefined,
+): number | null {
+  if (
+    process.env.USE_LEGACY_LOUDNORM === "1" ||
+    typeof loudnessLkfs !== "number" ||
+    !Number.isFinite(loudnessLkfs)
+  ) {
+    return null;
+  }
+
+  const rawGain = TARGET_LOUDNESS_LUFS - loudnessLkfs;
+  return Math.max(
+    MIN_STATIC_GAIN_DB,
+    Math.min(MAX_STATIC_GAIN_DB, Math.round(rawGain * 100) / 100),
+  );
+}
+
+export function buildNormalizationAudioFilter(
+  loudnessLkfs: number | null | undefined,
+): { filter: string; mode: "lufs-static" | "loudnorm"; gainDb: number | null } {
+  const gainDb = computeStaticLoudnessGainDb(loudnessLkfs);
+  if (gainDb !== null) {
+    return {
+      filter: `lavfi=[volume=${gainDb.toFixed(2)}dB,alimiter=limit=0.95]`,
+      mode: "lufs-static",
+      gainDb,
+    };
+  }
+
+  return {
+    filter: `lavfi=[${VOLUME_NORMALIZATION_FILTER}]`,
+    mode: "loudnorm",
+    gainDb: null,
+  };
+}
 
 class PlayerService {
   private static instance: PlayerService;
@@ -192,8 +233,11 @@ class PlayerService {
     session: PlayerSession,
     options: { volume: number; startPaused: boolean },
   ): string[] {
+    const norm = buildNormalizationAudioFilter(session.loudnessLkfs);
+    session.appliedGainDb = this.volumeNormalizationEnabled ? norm.gainDb : null;
     const mpvArgs = [
       "--no-video",
+      "--idle=yes",
       `--volume=${options.volume}`,
       `--volume-max=${MAX_SESSION_VOLUME}`,
       "--no-audio-display",
@@ -204,9 +248,7 @@ class PlayerService {
       "--network-timeout=60",
       "--gapless-audio=yes",
       ...(options.startPaused ? ["--pause=yes"] : []),
-      ...(this.volumeNormalizationEnabled
-        ? [`--af=lavfi=[${VOLUME_NORMALIZATION_FILTER}]`]
-        : []),
+      ...(this.volumeNormalizationEnabled ? [`--af=${norm.filter}`] : []),
       ...this.getAudioArgs(),
     ];
 
@@ -513,10 +555,12 @@ class PlayerService {
             this.isTrackedSession(session)
           ) {
             session.ipcConnectRetries += 1;
-            setTimeout(
-              attemptConnect,
-              process.platform === "win32" ? 500 : 500,
+            // 自適應退避：前幾次 15–40ms 毫秒級搶連，大幅壓低冷啟延遲
+            const backoffMs = Math.min(
+              200,
+              15 * Math.pow(1.45, Math.min(session.ipcConnectRetries - 1, 8)),
             );
+            setTimeout(attemptConnect, Math.round(backoffMs));
           } else {
             reject(
               new Error(
@@ -627,6 +671,14 @@ class PlayerService {
       return;
     }
 
+    // 載入確認中的新曲尚未開始出聲前，忽略舊曲殘留的 eof/idle 事件
+    if (
+      session.confirmation?.mode === "playback" &&
+      (message.name === "eof-reached" || message.name === "idle-active")
+    ) {
+      return;
+    }
+
     const event: {
       timePos?: number;
       duration?: number;
@@ -700,6 +752,7 @@ class PlayerService {
     startPaused?: boolean;
     volume?: number;
     volumeMultiplier?: number;
+    loudnessLkfs?: number | null;
     confirmMode: SessionConfirmMode;
   }): { session: PlayerSession; ready: Promise<boolean> } {
     const sessionId = ++this.playSessionId;
@@ -709,6 +762,8 @@ class PlayerService {
       source: options.source,
       volumeMultiplier: this.normalizeVolumeMultiplier(options.volumeMultiplier),
       targetVolume: 0,
+      loudnessLkfs: options.loudnessLkfs ?? null,
+      appliedGainDb: null,
       duration: null,
       process: null as unknown as ChildProcess,
       ipcSocket: null,
@@ -718,6 +773,7 @@ class PlayerService {
       ready: false,
       trackId: options.trackId ?? null,
       confirmation: null,
+      reusedDeck: false,
     };
 
     const startPaused = options.startPaused ?? false;
@@ -774,7 +830,7 @@ class PlayerService {
 
       // Arm before connecting: observe_property can deliver progress immediately.
       this.beginSessionConfirmation(session, options.confirmMode, settleReady, rejectReady);
-      const ipcDelay = process.platform === "win32" ? 500 : 200;
+      const ipcDelay = process.platform === "win32" ? 80 : 15;
       setTimeout(() => {
         if (!this.isTrackedSession(session)) return;
         this.connectSessionIpc(session)
@@ -1015,19 +1071,157 @@ class PlayerService {
     }
   }
 
+  private canReuseWarmSession(session: PlayerSession | null): session is PlayerSession {
+    return Boolean(
+      session &&
+        session.ipcSocket &&
+        !session.ipcSocket.destroyed &&
+        session.process &&
+        session.process.exitCode === null &&
+        !session.process.killed,
+    );
+  }
+
+  private applyNormalizationFilterToSession(session: PlayerSession): void {
+    if (!this.volumeNormalizationEnabled) {
+      session.appliedGainDb = null;
+      this.sendIpcCommand(session, ["af", "clr", ""]);
+      return;
+    }
+
+    const norm = buildNormalizationAudioFilter(session.loudnessLkfs);
+    session.appliedGainDb = norm.gainDb;
+    this.sendIpcCommand(session, ["af", "set", norm.filter]);
+  }
+
+  private loadIntoWarmSession(
+    session: PlayerSession,
+    options: {
+      source: SessionSource;
+      trackId?: string | null;
+      startPaused: boolean;
+      volumeMultiplier?: number;
+      loudnessLkfs?: number | null;
+      confirmMode: SessionConfirmMode;
+    },
+  ): Promise<boolean> {
+    this.clearSessionConfirmation(session);
+    session.source = options.source;
+    session.trackId = options.trackId ?? null;
+    session.volumeMultiplier = this.normalizeVolumeMultiplier(
+      options.volumeMultiplier,
+    );
+    session.loudnessLkfs = options.loudnessLkfs ?? null;
+    session.duration = null;
+    session.eofHandled = false;
+    session.ready = false;
+    session.reusedDeck = true;
+    this.refreshSessionTargetVolume(session);
+
+    const mediaTarget =
+      options.source.type === "youtube"
+        ? `https://www.youtube.com/watch?v=${options.source.value}`
+        : options.source.value;
+
+    const ready = new Promise<boolean>((resolve, reject) => {
+      let settled = false;
+      const settleReady = (val: boolean) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+      const rejectReady = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+
+      this.beginSessionConfirmation(
+        session,
+        options.confirmMode,
+        settleReady,
+        rejectReady,
+      );
+
+      this.applyNormalizationFilterToSession(session);
+      this.setSessionVolume(session, session.targetVolume);
+      this.setSessionPaused(session, options.startPaused);
+      const sent = this.sendIpcCommand(session, [
+        "loadfile",
+        mediaTarget,
+        "replace",
+      ]);
+
+      if (!sent) {
+        this.rejectSessionConfirmation(
+          session,
+          new Error("Warm mpv IPC socket disconnected"),
+        );
+      }
+    });
+
+    return ready;
+  }
+
   private async playSource(
     source: SessionSource,
     options: {
       trackId?: string | null;
       volume?: number;
       volumeMultiplier?: number;
+      loudnessLkfs?: number | null;
     } = {},
   ): Promise<void> {
-    this.stopAllSessions();
-
     if (options.volume !== undefined) {
       this.currentVolume = this.clampUserVolume(options.volume);
     }
+
+    const trackId =
+      options.trackId ?? (source.type === "youtube" ? source.value : null);
+
+    // 常駐溫熱 Deck 重用：已有連線中的 mpv 時直接 loadfile，切歌延遲從 ~708ms 降至 ~47ms
+    if (
+      source.type === "stream" &&
+      this.retiringSessions.size === 0 &&
+      this.canReuseWarmSession(this.activeSession)
+    ) {
+      const warmSession = this.activeSession;
+      this.clearCrossfadeTimer();
+      this.clearCrossfadeFinalizeTimeout();
+      if (this.standbySession) {
+        this.stopSpecificSession(this.standbySession);
+      }
+
+      log.info("Reusing warm persistent mpv deck", {
+        sessionId: warmSession.id,
+        trackId,
+        loudnessLkfs: options.loudnessLkfs ?? null,
+      });
+
+      this.isPlaying = true;
+      try {
+        const didStart = await this.loadIntoWarmSession(warmSession, {
+          source,
+          trackId,
+          startPaused: false,
+          volumeMultiplier: options.volumeMultiplier,
+          loudnessLkfs: options.loudnessLkfs,
+          confirmMode: "playback",
+        });
+        if (!didStart) {
+          throw new Error("Warm deck playback cancelled before start");
+        }
+        return;
+      } catch (warmError) {
+        log.warn("Warm mpv deck load failed, respawning fresh deck", {
+          error:
+            warmError instanceof Error ? warmError.message : String(warmError),
+        });
+        // 退回標準冷啟動路徑
+      }
+    }
+
+    this.stopAllSessions();
 
     const { session, ready } = this.spawnSession({
       source,
@@ -1036,9 +1230,8 @@ class PlayerService {
       startPaused: false,
       volume: this.currentVolume,
       volumeMultiplier: options.volumeMultiplier,
-      trackId:
-        options.trackId ??
-        (source.type === "youtube" ? source.value : null),
+      loudnessLkfs: options.loudnessLkfs,
+      trackId,
     });
 
     this.activeSession = session;
@@ -1071,7 +1264,11 @@ class PlayerService {
 
   async play(
     videoId: string,
-    options: { volume?: number; volumeMultiplier?: number } = {},
+    options: {
+      volume?: number;
+      volumeMultiplier?: number;
+      loudnessLkfs?: number | null;
+    } = {},
   ): Promise<void> {
     log.info("Playing video", {
       videoId,
@@ -1085,6 +1282,7 @@ class PlayerService {
         trackId: videoId,
         volume: options.volume,
         volumeMultiplier: options.volumeMultiplier,
+        loudnessLkfs: options.loudnessLkfs,
       },
     );
   }
@@ -1095,6 +1293,7 @@ class PlayerService {
       trackId?: string | null;
       volume?: number;
       volumeMultiplier?: number;
+      loudnessLkfs?: number | null;
     } = {},
   ): Promise<void> {
     log.info("Playing stream URL", {
@@ -1112,7 +1311,10 @@ class PlayerService {
   async preloadUrl(
     trackId: string,
     streamUrl: string,
-    options: { volumeMultiplier?: number } = {},
+    options: {
+      volumeMultiplier?: number;
+      loudnessLkfs?: number | null;
+    } = {},
   ): Promise<boolean> {
     if (
       this.standbySession?.trackId === trackId &&
@@ -1126,6 +1328,29 @@ class PlayerService {
       return true;
     }
 
+    // 待機 Deck B 若已連線存活，直接 loadfile 重用（零新程序）
+    if (this.canReuseWarmSession(this.standbySession)) {
+      const warmStandby = this.standbySession;
+      try {
+        const isReady = await this.loadIntoWarmSession(warmStandby, {
+          source: { type: "stream", value: streamUrl },
+          trackId,
+          startPaused: true,
+          volumeMultiplier: options.volumeMultiplier,
+          loudnessLkfs: options.loudnessLkfs,
+          confirmMode: "preload",
+        });
+        return Boolean(
+          isReady &&
+            this.standbySession === warmStandby &&
+            warmStandby.ready &&
+            warmStandby.trackId === trackId,
+        );
+      } catch {
+        this.stopSpecificSession(warmStandby);
+      }
+    }
+
     if (this.standbySession) {
       this.stopSpecificSession(this.standbySession);
     }
@@ -1136,6 +1361,7 @@ class PlayerService {
       confirmMode: "preload",
       startPaused: true,
       volumeMultiplier: options.volumeMultiplier,
+      loudnessLkfs: options.loudnessLkfs,
       trackId,
     });
 
@@ -1377,15 +1603,11 @@ class PlayerService {
     this.volumeNormalizationEnabled = enabled;
     log.info("Volume normalization filter toggled", { enabled });
 
-    const command = enabled
-      ? ["af", "set", `lavfi=[${VOLUME_NORMALIZATION_FILTER}]`]
-      : ["af", "clr", ""];
-
     const applyToSession = (session: PlayerSession | null): void => {
       if (!session) {
         return;
       }
-      this.sendIpcCommand(session, command);
+      this.applyNormalizationFilterToSession(session);
     };
 
     applyToSession(this.activeSession);
@@ -1393,6 +1615,31 @@ class PlayerService {
     for (const session of this.retiringSessions) {
       applyToSession(session);
     }
+  }
+
+  getActiveNormalizationMeta(): {
+    loudnessLkfs: number | null;
+    appliedGainDb: number | null;
+    normalizationMode: "lufs-static" | "loudnorm" | "off";
+    warmDeck: boolean;
+  } {
+    const active = this.activeSession;
+    if (!this.volumeNormalizationEnabled) {
+      return {
+        loudnessLkfs: active?.loudnessLkfs ?? null,
+        appliedGainDb: null,
+        normalizationMode: "off",
+        warmDeck: Boolean(active?.reusedDeck),
+      };
+    }
+
+    const norm = buildNormalizationAudioFilter(active?.loudnessLkfs);
+    return {
+      loudnessLkfs: active?.loudnessLkfs ?? null,
+      appliedGainDb: norm.gainDb,
+      normalizationMode: norm.mode,
+      warmDeck: Boolean(active?.reusedDeck),
+    };
   }
 
   isVolumeNormalizationEnabled(): boolean {

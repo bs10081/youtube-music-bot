@@ -167,7 +167,6 @@ export const useWebSocket = () => {
       updatePlaybackProgress,
       updatePlaybackState,
       setLyrics,
-      showToast,
     ],
   );
 

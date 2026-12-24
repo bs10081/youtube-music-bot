@@ -235,6 +235,17 @@ class SyncService {
       return this.serializeSession(session, requestedDeviceToken);
     }
 
+    // 冪等檢查：同一個 (profileId, deviceId) 若已有未撤銷 session，直接重用而非重複灌入孤兒列
+    const existing = this.findActiveSessionForProfileDevice(
+      input.profileId,
+      input.device.id,
+    );
+    if (existing) {
+      const deviceToken = createDeviceToken();
+      this.upsertDevice(existing.id, input.device, deviceToken);
+      return this.serializeSession(existing, deviceToken);
+    }
+
     const session = this.createSession({
       profileId: input.profileId,
       profileName:
@@ -464,6 +475,17 @@ class SyncService {
       ...serialized,
     });
     this.broadcastDevices(session.id);
+
+    // 伺服器權威曲庫：若已有持久化曲庫快照，立即下發給新連入裝置（即使其他裝置離線也能同步！）
+    const storedLibrary = this.getLibraryPayload(session.id);
+    if (storedLibrary) {
+      this.send(ws, {
+        type: "sync_snapshot",
+        sourceDeviceId: "server",
+        payload: storedLibrary,
+      });
+    }
+
     this.broadcastToOthers(session.id, input.device.id, {
       type: "sync_snapshot_request",
       requesterDeviceId: input.device.id,
@@ -477,11 +499,57 @@ class SyncService {
     sourceDeviceId: string,
     payload: unknown,
   ): void {
+    if (sessionId && payload && typeof payload === "object") {
+      this.saveLibraryPayload(sessionId, payload);
+    }
+
     this.broadcastToOthers(sessionId, sourceDeviceId, {
       type: "sync_snapshot",
       sourceDeviceId,
       payload,
     });
+  }
+
+  saveLibraryPayload(sessionId: string, payload: unknown): void {
+    const session = this.getSessionById(sessionId);
+    if (!session) {
+      throw new SyncServiceError(
+        "SYNC_SESSION_NOT_FOUND",
+        "Sync session not found",
+      );
+    }
+
+    const now = new Date().toISOString();
+    this.db
+      .query(
+        `INSERT INTO sync_session_libraries (session_id, payload_json, updated_at)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(session_id) DO UPDATE SET
+           payload_json = excluded.payload_json,
+           updated_at = excluded.updated_at`,
+      )
+      .run(sessionId, JSON.stringify(payload), now);
+    this.updateSessionTimestamp(sessionId, now);
+  }
+
+  getLibraryPayload(sessionId: string): unknown | null {
+    const row = this.db
+      .query(
+        `SELECT payload_json
+           FROM sync_session_libraries
+          WHERE session_id = ?1`,
+      )
+      .get(sessionId) as { payload_json: string } | null;
+
+    if (!row) {
+      return null;
+    }
+
+    try {
+      return JSON.parse(row.payload_json) as unknown;
+    } catch {
+      return null;
+    }
   }
 
   disconnectConnection(ws: ServerWebSocket<any>): void {
@@ -517,7 +585,21 @@ class SyncService {
 
   private initializeDatabase(): void {
     this.db.exec("PRAGMA journal_mode = WAL;");
+    this.db.exec("PRAGMA synchronous = NORMAL;");
+    this.db.exec("PRAGMA temp_store = MEMORY;");
     this.db.exec("PRAGMA foreign_keys = ON;");
+
+    const currentVersion =
+      (
+        this.db
+          .query("PRAGMA user_version")
+          .get() as { user_version?: number } | null
+      )?.user_version ?? 0;
+
+    if (currentVersion >= 2) {
+      return;
+    }
+
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS sync_sessions (
         id TEXT PRIMARY KEY,
@@ -551,6 +633,20 @@ class SyncService {
         FOREIGN KEY (session_id) REFERENCES sync_sessions(id) ON DELETE CASCADE
       );
     `);
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS sync_session_libraries (
+        session_id TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (session_id) REFERENCES sync_sessions(id) ON DELETE CASCADE
+      );
+    `);
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_sync_sessions_profile_updated
+        ON sync_sessions (profile_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_sync_devices_device_active
+        ON sync_devices (device_id, revoked_at);
+    `);
 
     this.ensureColumn("sync_sessions", "profile_name", "TEXT");
     this.ensureColumn("sync_devices", "reported_name", "TEXT");
@@ -562,7 +658,56 @@ class SyncService {
     this.ensureColumn("sync_devices", "browser_version", "TEXT");
     this.ensureColumn("sync_devices", "model", "TEXT");
 
+    // 僅在第一次升級至 schema v2 時執行歷史欄位回填與重複孤兒清理（避免每次重啟全表掃描）
+    this.dedupeOrphanSessionsOnUpgrade();
     this.backfillLegacyData();
+    this.db.exec("PRAGMA user_version = 2;");
+  }
+
+  private dedupeOrphanSessionsOnUpgrade(): void {
+    const countRow = this.db
+      .query("SELECT COUNT(*) as count FROM sync_sessions")
+      .get() as { count: number } | null;
+    if (!countRow || countRow.count <= 200) {
+      return;
+    }
+
+    // 保留每個 (profile_id) 最新一筆 session，清除歷史同步風暴產生的重複孤兒列
+    this.db.transaction(() => {
+      this.db.exec(`
+        DELETE FROM sync_sessions
+         WHERE id NOT IN (
+           SELECT id FROM (
+             SELECT id,
+                    ROW_NUMBER() OVER (PARTITION BY profile_id ORDER BY updated_at DESC, created_at DESC) AS rn
+               FROM sync_sessions
+           )
+           WHERE rn = 1
+         )
+         AND id NOT IN (SELECT session_id FROM sync_session_libraries);
+      `);
+    })();
+    this.db.exec("VACUUM;");
+  }
+
+  private findActiveSessionForProfileDevice(
+    profileId: string,
+    deviceId: string,
+  ): SyncSessionRow | null {
+    return (
+      (this.db
+        .query(
+          `SELECT s.*
+             FROM sync_sessions s
+             JOIN sync_devices d ON d.session_id = s.id
+            WHERE s.profile_id = ?1
+              AND d.device_id = ?2
+              AND d.revoked_at IS NULL
+         ORDER BY s.updated_at DESC
+            LIMIT 1`,
+        )
+        .get(profileId, deviceId) as SyncSessionRow | null) ?? null
+    );
   }
 
   private ensureColumn(tableName: string, columnName: string, definition: string): void {

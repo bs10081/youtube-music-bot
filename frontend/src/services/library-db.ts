@@ -12,8 +12,14 @@ const STORE_NAME = "snapshots";
 const SNAPSHOT_KEY = "primary";
 const DEFAULT_PROFILE_NAME = "未命名使用者";
 
+let cachedDatabasePromise: Promise<IDBDatabase> | null = null;
+
 function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDatabasePromise) {
+    return cachedDatabasePromise;
+  }
+
+  cachedDatabasePromise = new Promise<IDBDatabase>((resolve, reject) => {
     const request = window.indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
 
     request.onupgradeneeded = () => {
@@ -24,10 +30,21 @@ function openDatabase(): Promise<IDBDatabase> {
       }
     };
 
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () =>
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => {
+        db.close();
+        cachedDatabasePromise = null;
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      cachedDatabasePromise = null;
       reject(request.error ?? new Error("Failed to open IndexedDB"));
+    };
   });
+
+  return cachedDatabasePromise;
 }
 
 function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
@@ -43,8 +60,6 @@ export async function loadLibrarySnapshot(): Promise<LibrarySnapshot> {
   const transaction = database.transaction(STORE_NAME, "readonly");
   const store = transaction.objectStore(STORE_NAME);
   const rawSnapshot = await requestToPromise(store.get(SNAPSHOT_KEY));
-
-  database.close();
 
   if (rawSnapshot) {
     return normalizeSnapshot(rawSnapshot as Partial<LibrarySnapshot>);
@@ -71,8 +86,6 @@ export async function saveLibrarySnapshot(
     transaction.onabort = () =>
       reject(transaction.error ?? new Error("Library snapshot transaction aborted"));
   });
-
-  database.close();
 }
 
 export function createInitialLibrarySnapshot(): LibrarySnapshot {

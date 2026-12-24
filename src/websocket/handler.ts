@@ -133,6 +133,49 @@ export function handleWebSocketClose(ws: ServerWebSocket<unknown>): void {
   log.info("WebSocket client disconnected", { totalClients: clients.size });
 }
 
+// 客戶端以本地 rAF 60fps 推演播放進度；伺服器僅在狀態異動、漂移 >0.75s 或 5s 心跳時推播
+const WS_PROGRESS_HEARTBEAT_MS = 5_000;
+const WS_PROGRESS_DRIFT_THRESHOLD_SEC = 0.75;
+
+let lastBroadcastProgress: {
+  trackId: string | null;
+  position: number;
+  duration: number;
+  isPlaying: boolean;
+  sentAt: number;
+} | null = null;
+
+function shouldBroadcastWsProgress(progress: {
+  trackId: string | null;
+  position: number;
+  duration: number;
+  isPlaying: boolean;
+}): boolean {
+  const now = Date.now();
+  if (!lastBroadcastProgress) {
+    return true;
+  }
+
+  if (
+    lastBroadcastProgress.trackId !== progress.trackId ||
+    lastBroadcastProgress.isPlaying !== progress.isPlaying ||
+    Math.abs(lastBroadcastProgress.duration - progress.duration) > 0.5
+  ) {
+    return true;
+  }
+
+  const elapsedMs = now - lastBroadcastProgress.sentAt;
+  if (elapsedMs >= WS_PROGRESS_HEARTBEAT_MS) {
+    return true;
+  }
+
+  const predictedPosition = lastBroadcastProgress.isPlaying
+    ? lastBroadcastProgress.position + elapsedMs / 1000
+    : lastBroadcastProgress.position;
+
+  return Math.abs(progress.position - predictedPosition) >= WS_PROGRESS_DRIFT_THRESHOLD_SEC;
+}
+
 /**
  * 初始化 WebSocket 廣播
  */
@@ -151,10 +194,7 @@ export function initializeWebSocket(): void {
     });
   });
 
-  // 追蹤上一次的 track ID，避免重複獲取歌詞
-  let lastTrackId: string | null = null;
-
-  // 監聽播放狀態變更
+  // 監聽播放狀態變更（歌詞由 QueueService 單一觸發 onLyricsChange，避免 3 倍重複抓詞）
   queueService.onStateChange((state) => {
     log.debug("State change detected", {
       isPlaying: state.isPlaying,
@@ -166,30 +206,21 @@ export function initializeWebSocket(): void {
       type: "playback_state",
       state,
     });
-
-    // 當 track 變更時才獲取歌詞
-    const currentTrackId = state.currentTrack?.videoId ?? null;
-    if (currentTrackId && currentTrackId !== lastTrackId) {
-      lastTrackId = currentTrackId;
-      queueService
-        .getLyrics()
-        .then((lyrics) => {
-          broadcast({
-            type: "lyrics",
-            lyrics,
-          });
-        })
-        .catch((error) => {
-          log.error("Failed to fetch lyrics on track change", {
-            error: error instanceof Error ? error.message : String(error),
-          });
-        });
-    } else if (!currentTrackId) {
-      lastTrackId = null;
-    }
   });
 
   queueService.onProgressChange((progress) => {
+    if (!shouldBroadcastWsProgress(progress)) {
+      return;
+    }
+
+    lastBroadcastProgress = {
+      trackId: progress.trackId,
+      position: progress.position,
+      duration: progress.duration,
+      isPlaying: progress.isPlaying,
+      sentAt: Date.now(),
+    };
+
     broadcast({
       type: "playback_progress",
       progress,

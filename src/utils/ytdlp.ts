@@ -5,6 +5,10 @@ const DEFAULT_EXTRACTOR_ARGS = "youtube:player_client=default";
 const DEFAULT_COMMAND_TIMEOUT_MS = 45_000;
 const NON_DRC_AUDIO_FORMAT_SELECTOR =
   "bestaudio[format_id!$=-drc]/bestaudio/best";
+const DEFAULT_STREAM_TTL_MS = 30 * 60 * 1000;
+const STREAM_EXPIRY_SAFETY_BUFFER_MS = 10 * 60 * 1000;
+const MIN_STREAM_CACHE_TTL_MS = 2 * 60 * 1000;
+const MAX_STREAM_CACHE_TTL_MS = 5.5 * 60 * 60 * 1000;
 
 export type YtDlpCookiesStatus = {
   configured: boolean;
@@ -45,6 +49,14 @@ export function getYtDlpExtractorArgs(): string {
     return DEFAULT_EXTRACTOR_ARGS;
   }
   return configured ?? DEFAULT_EXTRACTOR_ARGS;
+}
+
+export function getYtDlpJsRuntimes(): string | null {
+  const configured = normalizeEnvValue(process.env.YTDLP_JS_RUNTIMES);
+  if (configured === "none" || configured === "off") {
+    return null;
+  }
+  return configured ?? "bun";
 }
 
 export function getYtDlpCommandTimeoutMs(): number {
@@ -112,6 +124,11 @@ export function getYtDlpCliArgs(url: string): string[] {
     NON_DRC_AUDIO_FORMAT_SELECTOR,
   ];
 
+  const jsRuntimes = getYtDlpJsRuntimes();
+  if (jsRuntimes) {
+    args.push("--js-runtimes", jsRuntimes);
+  }
+
   const extractorArgs = getYtDlpExtractorArgs();
   if (extractorArgs) {
     args.push("--extractor-args", extractorArgs);
@@ -152,6 +169,33 @@ export function parseYtDlpStreamUrlOutput(stdout: string): string {
   }
 
   return streamUrl;
+}
+
+/**
+ * 解析 YouTube 簽章串流 URL 的實際過期時間（通常為 6 小時），
+ * 扣除安全緩衝後作為快取 TTL，取代舊版硬編碼的 10 分鐘過早淘汰。
+ */
+export function resolveStreamCacheExpiresAt(
+  streamUrl: string,
+  nowMs: number = Date.now(),
+): number {
+  try {
+    const parsed = new URL(streamUrl);
+    const expireParam = parsed.searchParams.get("expire");
+    if (expireParam) {
+      const expireSeconds = Number.parseInt(expireParam, 10);
+      if (Number.isFinite(expireSeconds) && expireSeconds > 0) {
+        const rawTtlMs = expireSeconds * 1000 - nowMs - STREAM_EXPIRY_SAFETY_BUFFER_MS;
+        if (rawTtlMs > MIN_STREAM_CACHE_TTL_MS) {
+          return nowMs + Math.min(rawTtlMs, MAX_STREAM_CACHE_TTL_MS);
+        }
+      }
+    }
+  } catch {
+    // 非標準 URL 退回預設 TTL
+  }
+
+  return nowMs + DEFAULT_STREAM_TTL_MS;
 }
 
 export function getYtDlpFailureHint(message: string): string | null {
@@ -253,8 +297,12 @@ export function getYtDlpMetadataArgs(
 
 export function getMpvYtdlRawOptions(): string[] {
   const rawOptions: string[] = [];
-  const extractorArgs = getYtDlpExtractorArgs();
+  const jsRuntimes = getYtDlpJsRuntimes();
+  if (jsRuntimes) {
+    rawOptions.push(`js-runtimes=${jsRuntimes}`);
+  }
 
+  const extractorArgs = getYtDlpExtractorArgs();
   if (extractorArgs) {
     rawOptions.push(`extractor-args=[${extractorArgs}]`);
   }

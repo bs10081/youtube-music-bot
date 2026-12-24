@@ -15,7 +15,9 @@ import {
   isAllowedArtworkUrl,
   parseArtworkUrl,
 } from "../utils/artwork-proxy.ts";
-import { getRuntimeDependencyStatus } from "../utils/runtime-dependencies.ts";
+import {
+  getRuntimeDependencyStatusAsync,
+} from "../utils/runtime-dependencies.ts";
 import {
   disableFoliaBridge,
   enableFoliaBridge,
@@ -799,6 +801,67 @@ api.patch("/sync/devices/:deviceId", async (c) => {
 });
 
 /**
+ * GET /api/sync/library?sessionId={sessionId}
+ * 讀取伺服器端持久化個人曲庫（支援離線跨裝置同步）
+ */
+api.get("/sync/library", (c) => {
+  const sessionId = c.req.query("sessionId");
+  if (!sessionId) {
+    return c.json<ApiResponse>(
+      { success: false, error: "sessionId is required" },
+      400,
+    );
+  }
+
+  try {
+    const payload = getSyncService().getLibraryPayload(sessionId);
+    return c.json<ApiResponse>({
+      success: true,
+      data: { payload },
+    });
+  } catch (error) {
+    const response = toSyncErrorResponse(error);
+    return c.json<ApiResponse>(response.body, response.status);
+  }
+});
+
+/**
+ * PUT /api/sync/library
+ * 寫入伺服器端持久化個人曲庫並廣播給同 session 其他線上裝置
+ */
+api.put("/sync/library", async (c) => {
+  try {
+    const body = await c.req.json<{
+      sessionId: string;
+      sourceDeviceId?: string;
+      payload: unknown;
+    }>();
+
+    if (!body.sessionId || !body.payload || typeof body.payload !== "object") {
+      return c.json<ApiResponse>(
+        { success: false, error: "sessionId and payload are required" },
+        400,
+      );
+    }
+
+    const syncService = getSyncService();
+    syncService.relaySnapshot(
+      body.sessionId,
+      body.sourceDeviceId ?? "http",
+      body.payload,
+    );
+
+    return c.json<ApiResponse>({
+      success: true,
+      data: { saved: true },
+    });
+  } catch (error) {
+    const response = toSyncErrorResponse(error);
+    return c.json<ApiResponse>(response.body, response.status);
+  }
+});
+
+/**
  * DELETE /api/sync/devices/:deviceId?sessionId={sessionId}
  * 移除同步裝置
  */
@@ -1043,17 +1106,21 @@ api.get("/health", (c) => {
 
 /**
  * GET /api/system/info
- * 取得系統版本資訊
+ * 取得系統版本與執行期依賴資訊（完全非同步快取，零事件迴圈阻塞）
  */
-api.get("/system/info", (c) =>
-  c.json<ApiResponse>({
+api.get("/system/info", async (c) => {
+  const forceRefresh = c.req.query("refresh") === "1";
+  const runtimeDependencies = await getRuntimeDependencyStatusAsync({
+    refresh: forceRefresh,
+  });
+  return c.json<ApiResponse>({
     success: true,
     data: {
       ...getAppMetadata(),
-      runtimeDependencies: getRuntimeDependencyStatus(),
+      runtimeDependencies,
     },
-  }),
-);
+  });
+});
 
 /**
  * GET /api/system/release-notes

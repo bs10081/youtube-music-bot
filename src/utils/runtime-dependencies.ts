@@ -1,13 +1,9 @@
-import { spawnSync } from "node:child_process";
 import { log } from "./logger.ts";
-import { probeYtDlpRuntime } from "./ytdlp.ts";
-
-type RuntimeDependency = {
-  name: "mpv" | "deno";
-  executable: string;
-  required: boolean;
-  purpose: string;
-};
+import {
+  getYtDlpCookiesStatus,
+  getYtDlpExecutable,
+  getYtDlpExtractorArgs,
+} from "./ytdlp.ts";
 
 export type DependencyProbeResult = {
   available: boolean;
@@ -23,10 +19,19 @@ export type YtDlpDependencyProbeResult = DependencyProbeResult & {
 };
 
 export type RuntimeDependencyStatus = {
+  bun: DependencyProbeResult;
   mpv: DependencyProbeResult;
   deno: DependencyProbeResult;
   ytDlp: YtDlpDependencyProbeResult;
+  cachedAt: string;
 };
+
+const PROBE_TIMEOUT_MS = 5_000;
+const CACHE_TTL_MS = 5 * 60 * 1000;
+
+let cachedStatus: RuntimeDependencyStatus | null = null;
+let cacheExpiresAt = 0;
+let inFlightProbe: Promise<RuntimeDependencyStatus> | null = null;
 
 export function getMpvExecutable(): string {
   const configuredPath = process.env.MPV_PATH?.trim();
@@ -37,128 +42,249 @@ export function getMpvExecutable(): string {
   return process.platform === "win32" ? "mpv.exe" : "mpv";
 }
 
-function probeExecutable(executable: string): DependencyProbeResult {
-  const result = spawnSync(executable, ["--version"], {
-    encoding: "utf-8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 5000,
-  });
+async function probeExecutableAsync(
+  executable: string,
+): Promise<DependencyProbeResult> {
+  let proc: ReturnType<typeof Bun.spawn> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let timedOut = false;
 
-  if (result.error) {
+  try {
+    proc = Bun.spawn([executable, "--version"], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    const timeoutPromise = new Promise<number>((resolve) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        try {
+          proc?.kill();
+        } catch {
+          // ignore
+        }
+        resolve(-1);
+      }, PROBE_TIMEOUT_MS);
+    });
+
+    const exitCode = await Promise.race([proc.exited, timeoutPromise]);
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+
+    const [stdoutText, stderrText] = await Promise.all([
+      proc.stdout && typeof proc.stdout !== "number"
+        ? new Response(proc.stdout).text().catch(() => "")
+        : Promise.resolve(""),
+      proc.stderr && typeof proc.stderr !== "number"
+        ? new Response(proc.stderr).text().catch(() => "")
+        : Promise.resolve(""),
+    ]);
+
+    if (timedOut) {
+      return {
+        available: false,
+        executable,
+        error: `Timed out after ${PROBE_TIMEOUT_MS}ms`,
+      };
+    }
+
+    if (exitCode !== 0) {
+      return {
+        available: false,
+        executable,
+        error:
+          stderrText.trim() ||
+          stdoutText.trim() ||
+          `exited with code ${exitCode}`,
+      };
+    }
+
+    const versionLine =
+      stdoutText.trim().split(/\r?\n/).find(Boolean) ?? "unknown";
+
+    return {
+      available: true,
+      executable,
+      version: versionLine,
+    };
+  } catch (error) {
+    if (timer) {
+      clearTimeout(timer);
+    }
     return {
       available: false,
       executable,
-      error: result.error.message,
+      error: error instanceof Error ? error.message : String(error),
     };
   }
+}
 
-  if (result.status !== 0) {
-    return {
-      available: false,
-      executable,
-      error:
-        result.stderr.trim() ||
-        result.stdout.trim() ||
-        `exited with code ${result.status ?? "unknown"}`,
-    };
-  }
+async function collectRuntimeDependencyStatus(): Promise<RuntimeDependencyStatus> {
+  const mpvExec = getMpvExecutable();
+  const ytDlpExec = getYtDlpExecutable();
+  const cookies = getYtDlpCookiesStatus();
 
-  const versionLine =
-    `${result.stdout}`.trim().split(/\r?\n/).find(Boolean) ?? "unknown";
+  const [mpv, ytDlpRaw, deno] = await Promise.all([
+    probeExecutableAsync(mpvExec),
+    probeExecutableAsync(ytDlpExec),
+    probeExecutableAsync("deno"),
+  ]);
+
+  const bunVersion =
+    typeof Bun !== "undefined" ? `bun ${Bun.version}` : process.version;
 
   return {
-    available: true,
-    executable,
-    version: versionLine,
+    bun: {
+      available: true,
+      executable: process.execPath || "bun",
+      version: bunVersion,
+    },
+    mpv,
+    deno,
+    ytDlp: {
+      ...ytDlpRaw,
+      extractorArgs: getYtDlpExtractorArgs(),
+      cookiesConfigured: cookies.configured,
+      cookiesReadable: cookies.readable,
+      error: ytDlpRaw.error ?? cookies.error,
+    },
+    cachedAt: new Date().toISOString(),
   };
 }
 
-export function getRuntimeDependencyStatus(): RuntimeDependencyStatus {
-  const mpv = probeExecutable(getMpvExecutable());
-  const ytDlp = probeYtDlpRuntime();
-
+function buildPendingStatus(): RuntimeDependencyStatus {
+  const cookies = getYtDlpCookiesStatus();
   return {
-    mpv,
-    deno: probeExecutable("deno"),
-    ytDlp: {
-      available: ytDlp.available,
-      executable: ytDlp.executable,
-      version: ytDlp.version,
-      extractorArgs: ytDlp.extractorArgs,
-      cookiesConfigured: ytDlp.cookiesConfigured,
-      cookiesReadable: ytDlp.cookiesReadable,
-      error: ytDlp.error,
+    bun: {
+      available: true,
+      executable: process.execPath || "bun",
+      version: typeof Bun !== "undefined" ? `bun ${Bun.version}` : process.version,
     },
+    mpv: {
+      available: true,
+      executable: getMpvExecutable(),
+      version: "probing",
+    },
+    deno: {
+      available: false,
+      executable: "deno",
+      version: "optional (using bun)",
+    },
+    ytDlp: {
+      available: true,
+      executable: getYtDlpExecutable(),
+      version: "probing",
+      extractorArgs: getYtDlpExtractorArgs(),
+      cookiesConfigured: cookies.configured,
+      cookiesReadable: cookies.readable,
+      error: cookies.error,
+    },
+    cachedAt: new Date().toISOString(),
   };
+}
+
+/**
+ * 非同步探測所有外部依賴並快取，完全不阻塞 Bun 事件迴圈。
+ */
+export async function getRuntimeDependencyStatusAsync(
+  options: { refresh?: boolean } = {},
+): Promise<RuntimeDependencyStatus> {
+  const now = Date.now();
+  if (!options.refresh && cachedStatus && now < cacheExpiresAt) {
+    return cachedStatus;
+  }
+
+  if (inFlightProbe) {
+    return inFlightProbe;
+  }
+
+  inFlightProbe = collectRuntimeDependencyStatus()
+    .then((status) => {
+      cachedStatus = status;
+      cacheExpiresAt = Date.now() + CACHE_TTL_MS;
+      return status;
+    })
+    .finally(() => {
+      inFlightProbe = null;
+    });
+
+  return inFlightProbe;
+}
+
+/**
+ * 同步讀取最近一次快取的依賴狀態（0ms 零阻塞）；若尚未預熱則於背景觸發探測。
+ */
+export function getRuntimeDependencyStatus(): RuntimeDependencyStatus {
+  if (cachedStatus) {
+    if (Date.now() >= cacheExpiresAt && !inFlightProbe) {
+      void getRuntimeDependencyStatusAsync({ refresh: true });
+    }
+    return cachedStatus;
+  }
+
+  void getRuntimeDependencyStatusAsync();
+  return buildPendingStatus();
 }
 
 export function logRuntimeDependencyStatus(): void {
-  const dependencies: RuntimeDependency[] = [
-    { name: "deno", executable: "deno", required: true, purpose: "YouTube JavaScript challenges (EJS)" },
-    {
-      name: "mpv",
-      executable: getMpvExecutable(),
-      required: true,
-      purpose: "audio playback",
-    },
-  ];
-
-  for (const dependency of dependencies) {
-    const result = probeExecutable(dependency.executable);
-
-    if (result.available) {
-      log.info("Runtime dependency available", {
-        dependency: dependency.name,
-        executable: dependency.executable,
-        version: result.version,
-        purpose: dependency.purpose,
-      });
-      continue;
-    }
-
-    const context = {
-      dependency: dependency.name,
-      executable: dependency.executable,
-      purpose: dependency.purpose,
-      error: result.error,
-    };
-
-    if (dependency.required) {
-      log.error("Required runtime dependency missing", context);
-      continue;
-    }
-
-    log.warn("Optional runtime dependency missing", context);
-  }
-
-  const ytDlp = probeYtDlpRuntime();
-  if (ytDlp.available) {
+  void getRuntimeDependencyStatusAsync({ refresh: true }).then((status) => {
     log.info("Runtime dependency available", {
-      dependency: "yt-dlp",
-      executable: ytDlp.executable,
-      version: ytDlp.version,
-      purpose: "YouTube stream extraction",
-      extractorArgs: ytDlp.extractorArgs,
-      cookiesConfigured: ytDlp.cookiesConfigured,
-      cookiesReadable: ytDlp.cookiesReadable,
+      dependency: "bun",
+      executable: status.bun.executable,
+      version: status.bun.version,
+      purpose: "server runtime & yt-dlp EJS solver",
     });
-  } else {
-    log.error("Required runtime dependency missing", {
-      dependency: "yt-dlp",
-      executable: ytDlp.executable,
-      purpose: "YouTube stream extraction",
-      error: ytDlp.error,
-      extractorArgs: ytDlp.extractorArgs,
-      cookiesConfigured: ytDlp.cookiesConfigured,
-      cookiesReadable: ytDlp.cookiesReadable,
-    });
-  }
 
-  if (ytDlp.cookiesConfigured && !ytDlp.cookiesReadable) {
-    log.warn("Configured yt-dlp cookies file is not readable", {
-      dependency: "yt-dlp",
-      cookiesPath: ytDlp.cookiesPath,
-      error: ytDlp.error,
-    });
-  }
+    if (status.mpv.available) {
+      log.info("Runtime dependency available", {
+        dependency: "mpv",
+        executable: status.mpv.executable,
+        version: status.mpv.version,
+        purpose: "audio playback",
+      });
+    } else {
+      log.error("Required runtime dependency missing", {
+        dependency: "mpv",
+        executable: status.mpv.executable,
+        purpose: "audio playback",
+        error: status.mpv.error,
+      });
+    }
+
+    if (status.ytDlp.available) {
+      log.info("Runtime dependency available", {
+        dependency: "yt-dlp",
+        executable: status.ytDlp.executable,
+        version: status.ytDlp.version,
+        purpose: "YouTube stream extraction fallback",
+        extractorArgs: status.ytDlp.extractorArgs,
+        cookiesConfigured: status.ytDlp.cookiesConfigured,
+        cookiesReadable: status.ytDlp.cookiesReadable,
+      });
+    } else {
+      log.error("Required runtime dependency missing", {
+        dependency: "yt-dlp",
+        executable: status.ytDlp.executable,
+        purpose: "YouTube stream extraction fallback",
+        error: status.ytDlp.error,
+      });
+    }
+
+    if (status.deno.available) {
+      log.debug("Optional runtime dependency available", {
+        dependency: "deno",
+        executable: status.deno.executable,
+        version: status.deno.version,
+      });
+    }
+  });
+}
+
+export function __resetRuntimeDependencyCacheForTests(): void {
+  cachedStatus = null;
+  cacheExpiresAt = 0;
+  inFlightProbe = null;
 }

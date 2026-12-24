@@ -78,18 +78,38 @@ function getSourceThumbnailVariant(url: string): SourceThumbnailVariant | null {
 }
 
 /**
- * 將 YouTube 縮略圖 URL 轉換為指定解析度
- *
- * @param url 原始縮略圖 URL
- * @param quality 目標解析度級別（預設：HIGH）
- * @returns 高解析度縮略圖 URL
- *
- * @example
- * ```ts
- * const thumbnail = "https://i.ytimg.com/vi/VIDEO_ID/default.jpg";
- * const hqThumbnail = getHighQualityThumbnail(thumbnail);
- * // Returns: "https://i.ytimg.com/vi/VIDEO_ID/hqdefault.jpg"
- * ```
+ * 判斷縮圖是否來自 YouTube 影片縮圖（16:9 或 4:3 letterbox），而非 YouTube Music 正方形專輯封面
+ */
+export function isYouTubeVideoThumbnail(url: string | null | undefined): boolean {
+  if (!url) return false;
+  return /(?:i\.ytimg\.com|img\.youtube\.com|ytimg\.com)\/vi(?:_webp)?\//i.test(url);
+}
+
+/**
+ * 取得無上下黑邊的純 16:9 YouTube 影片縮圖候選清單（maxresdefault → hq720 → mqdefault）。
+ * 注意：hqdefault (480×360) 與 sddefault (640×480) 皆內嵌 4:3 上下黑邊，刻意排除於優先清單外。
+ */
+export function getCleanVideoThumbnailCandidates(url: string): string[] {
+  if (!url) return [];
+
+  const match = url.match(
+    /(?:i\.ytimg\.com|img\.youtube\.com)\/vi(?:_webp)?\/([^/?]+)/i,
+  );
+  if (!match?.[1]) {
+    return [url];
+  }
+
+  const videoId = match[1];
+  return [
+    `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`,
+    `https://i.ytimg.com/vi/${videoId}/hq720.jpg`,
+    `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
+  ];
+}
+
+/**
+ * 將 YouTube 縮略圖 URL 轉換為指定解析度。
+ * 為避免 hqdefault / sddefault 帶入 4:3 上下黑邊，i.ytimg 影片縮圖優先輸出純 16:9 版本。
  */
 export function getHighQualityThumbnail(
   url: string,
@@ -103,7 +123,15 @@ export function getHighQualityThumbnail(
 
   if (youtubeVideoMatch?.[1]) {
     const videoId = youtubeVideoMatch[1];
-    return `https://i.ytimg.com/vi/${videoId}/${quality}.jpg`;
+    // hqdefault (480x360) 與 sddefault (640x480) 皆內嵌 4:3 上下黑邊；
+    // 一般卡片縮圖統一用 100% 存在且無黑邊的純 16:9 mqdefault；大圖封套由 VinylSleeve 執行 maxresdefault → hq720 → mqdefault 降級鏈
+    const cleanVariant =
+      quality === ThumbnailQuality.MAXRES
+        ? "maxresdefault"
+        : quality === ThumbnailQuality.DEFAULT
+          ? "default"
+          : "mqdefault";
+    return `https://i.ytimg.com/vi/${videoId}/${cleanVariant}.jpg`;
   }
 
   return url;

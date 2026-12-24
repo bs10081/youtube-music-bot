@@ -1,646 +1,1954 @@
 @import "tailwindcss";
 
-@property --page-top {
-  syntax: "<color>";
+/* ============================================================================
+   SONA — SWISS ACOUSTIC MONOLITH DESIGN SYSTEM
+   Braun Atelier × Dieter Rams × Tokyo Vinyl Listening Bar × OKLCH Chromatic Field
+   Completely redesigned from zero: Split-Chamber Instrument, zero generic chrome.
+   ============================================================================ */
+
+@property --seed-h {
+  syntax: "<number>";
   inherits: true;
-  initial-value: #fbfdff;
+  initial-value: 28;
 }
 
-@property --page-bottom {
-  syntax: "<color>";
+@property --seed-c {
+  syntax: "<number>";
   inherits: true;
-  initial-value: #edf2f8;
-}
-
-@property --page-accent {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: rgba(77, 114, 213, 0.12);
-}
-
-@property --accent {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #1f3f92;
-}
-
-@property --accent-soft {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: rgba(54, 84, 176, 0.14);
-}
-
-@property --accent-glow {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: rgba(66, 102, 198, 0.28);
-}
-
-@property --player-tint {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: rgba(54, 84, 176, 0.12);
-}
-
-@property --dynamic-ring {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: rgba(66, 102, 198, 0.18);
+  initial-value: 0.14;
 }
 
 :root {
-  --app-radius-xs: 0.5rem;
-  --app-radius-sm: 0.75rem;
-  --app-radius-md: 1rem;
-  --app-radius-lg: 1.25rem;
-  --app-radius-xl: 1.5rem;
-  --app-space-edge: clamp(1rem, 2.4vw, 1.5rem);
-  --mobile-bottom-stack: calc(11.75rem + env(safe-area-inset-bottom));
-  --page-top: #fbfdff;
-  --page-bottom: #edf2f8;
-  --page-accent: rgba(77, 114, 213, 0.12);
-  --surface-elevated: rgba(255, 255, 255, 0.9);
-  --surface-muted: rgba(246, 249, 252, 0.8);
-  --surface-subtle: rgba(255, 255, 255, 0.72);
-  --surface-overlay: rgba(255, 255, 255, 0.86);
-  --surface-border: rgba(148, 163, 184, 0.22);
-  --surface-shadow:
-    0 18px 38px -32px rgba(15, 23, 42, 0.2),
-    0 8px 18px -18px rgba(15, 23, 42, 0.12);
-  --surface-shadow-strong:
-    0 28px 72px -46px rgba(15, 23, 42, 0.34),
-    0 14px 34px -30px rgba(15, 23, 42, 0.16);
-  --text-primary: #111827;
-  --text-secondary: #5b6678;
-  --text-muted: #6f7a8d;
-  --accent: #1f3f92;
-  --accent-contrast: #f8fbff;
-  --accent-soft: rgba(54, 84, 176, 0.14);
-  --accent-glow: rgba(66, 102, 198, 0.28);
-  --player-tint: rgba(54, 84, 176, 0.12);
-  --dynamic-ring: rgba(66, 102, 198, 0.18);
-  --segmented-bg: rgba(232, 238, 247, 0.9);
-  --segmented-indicator: rgba(255, 255, 255, 0.96);
-  --scrollbar-track: rgba(223, 230, 240, 0.92);
-  --scrollbar-thumb: rgba(126, 142, 169, 0.95);
-  --status-success-bg: rgba(33, 119, 90, 0.14);
-  --status-success-text: #156a52;
-  --status-warning-bg: rgba(180, 111, 20, 0.14);
-  --status-warning-text: #8a5614;
-  --status-error-bg: rgba(191, 64, 64, 0.14);
-  --status-error-text: #a83333;
+  --seed-h: 28;
+  --seed-c: 0.14;
+
+  --font-display: "Plus Jakarta Sans", "PingFang TC", "Noto Sans TC", system-ui, sans-serif;
+  --font-serif: "Instrument Serif", "Songti TC", "Noto Serif TC", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-ambient: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* CARBON ATELIER — Matte Graphite Hardware (Default) */
+  --deck-bg: #09090b;
+  --workspace-bg: #0e0e11;
+  --panel-bg: #141418;
+  --panel-hover: #1b1b21;
+  --recessed-bg: #070709;
+  --modal-bg: #121216;
+
+  --hairline: rgba(255, 255, 255, 0.085);
+  --hairline-strong: rgba(255, 255, 255, 0.17);
+  --specular: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+
+  --ink: #f5f3ee;
+  --ink-2: #a4a29c;
+  --ink-3: #686762;
+
+  /* Braun Vermilion Live Signal + Dynamic Artwork OKLCH Accent */
+  --vermilion: #ff4d1a;
+  --vermilion-soft: rgba(255, 77, 26, 0.15);
+  --accent: oklch(78% var(--seed-c) var(--seed-h));
+  --accent-soft: oklch(78% var(--seed-c) var(--seed-h) / 0.14);
+  --accent-aura: oklch(56% calc(var(--seed-c) * 1.15) var(--seed-h) / 0.28);
+  --accent-aura-2: oklch(44% calc(var(--seed-c) * 0.85) calc(var(--seed-h) + 32) / 0.16);
+
+  --signal-ok: #34d399;
+  --signal-warn: #f59e0b;
+  --signal-err: #f87171;
+  --signal-err-soft: rgba(248, 113, 113, 0.14);
+
+  /* Compatibility aliases for Toast / Dialog primitives */
+  --surface-elevated: var(--panel-bg);
+  --surface-border: var(--hairline-strong);
+  --text-primary: var(--ink);
+  --text-secondary: var(--ink-2);
+  --text-muted: var(--ink-3);
+  --status-success-bg: rgba(52, 211, 153, 0.14);
+  --status-success-text: #6ee7b7;
+  --status-warning-bg: rgba(245, 158, 11, 0.14);
+  --status-warning-text: #fcd34d;
+  --status-error-bg: var(--signal-err-soft);
+  --status-error-text: #fca5a5;
+
+  color-scheme: dark;
+  transition: --seed-h 900ms var(--ease-ambient), --seed-c 900ms var(--ease-ambient);
 }
 
-.dark {
-  --app-radius-xs: 0.5rem;
-  --app-radius-sm: 0.75rem;
-  --app-radius-md: 1rem;
-  --app-radius-lg: 1.25rem;
-  --app-radius-xl: 1.5rem;
-  --app-space-edge: clamp(1rem, 2.4vw, 1.5rem);
-  --mobile-bottom-stack: calc(11.75rem + env(safe-area-inset-bottom));
-  --page-top: #0d1320;
-  --page-bottom: #070b12;
-  --page-accent: rgba(86, 131, 255, 0.18);
-  --surface-elevated: rgba(16, 22, 34, 0.92);
-  --surface-muted: rgba(20, 27, 40, 0.86);
-  --surface-subtle: rgba(30, 38, 56, 0.74);
-  --surface-overlay: rgba(12, 18, 29, 0.9);
-  --surface-border: rgba(132, 148, 182, 0.18);
-  --surface-shadow:
-    0 28px 46px -34px rgba(0, 0, 0, 0.48),
-    0 12px 24px -18px rgba(0, 0, 0, 0.24);
-  --surface-shadow-strong: 0 40px 96px -52px rgba(0, 0, 0, 0.72);
-  --text-primary: #f4f7fb;
-  --text-secondary: #b7c1d3;
-  --text-muted: #7c879d;
-  --accent: #7da7ff;
-  --accent-contrast: #08111f;
-  --accent-soft: rgba(118, 162, 255, 0.2);
-  --accent-glow: rgba(90, 135, 255, 0.32);
-  --player-tint: rgba(118, 162, 255, 0.16);
-  --dynamic-ring: rgba(125, 167, 255, 0.28);
-  --segmented-bg: rgba(255, 255, 255, 0.05);
-  --segmented-indicator: rgba(36, 48, 73, 0.98);
-  --scrollbar-track: rgba(21, 28, 41, 0.96);
-  --scrollbar-thumb: rgba(108, 128, 163, 0.92);
-  --status-success-bg: rgba(54, 173, 131, 0.18);
-  --status-success-text: #8ef0c8;
-  --status-warning-bg: rgba(245, 158, 11, 0.18);
-  --status-warning-text: #ffd38a;
-  --status-error-bg: rgba(248, 113, 113, 0.18);
-  --status-error-text: #ffb1b1;
+/* ALABASTER GALLERY — Warm Swiss Architectural Paper */
+:root[data-theme="alabaster"] {
+  --deck-bg: #ebe7de;
+  --workspace-bg: #f5f2eb;
+  --panel-bg: #fcfbf8;
+  --panel-hover: #efeae0;
+  --recessed-bg: #e3dfd5;
+  --modal-bg: #faf8f3;
+
+  --hairline: rgba(18, 18, 16, 0.1);
+  --hairline-strong: rgba(18, 18, 16, 0.2);
+  --specular: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+
+  --ink: #141413;
+  --ink-2: #57554f;
+  --ink-3: #87847c;
+
+  --vermilion: #e03c12;
+  --vermilion-soft: rgba(224, 60, 18, 0.11);
+  --accent: oklch(46% calc(var(--seed-c) * 1.15) var(--seed-h));
+  --accent-soft: oklch(50% var(--seed-c) var(--seed-h) / 0.11);
+  --accent-aura: oklch(72% calc(var(--seed-c) * 0.9) var(--seed-h) / 0.2);
+  --accent-aura-2: oklch(78% calc(var(--seed-c) * 0.7) calc(var(--seed-h) + 30) / 0.14);
+
+  --signal-ok: #059669;
+  --signal-warn: #d97706;
+  --signal-err: #dc2626;
+  --signal-err-soft: rgba(220, 38, 38, 0.1);
+
+  --status-success-bg: rgba(5, 150, 105, 0.11);
+  --status-success-text: #047857;
+  --status-warning-bg: rgba(217, 119, 6, 0.11);
+  --status-warning-text: #b45309;
+  --status-error-bg: rgba(220, 38, 38, 0.1);
+  --status-error-text: #b91c1c;
+
+  color-scheme: light;
 }
 
-/* 自定義樣式 */
-body {
-  margin: 0;
-  font-family: system-ui, -apple-system, sans-serif;
-  background:
-    radial-gradient(circle at 16% 10%, var(--page-accent), transparent 30%),
-    radial-gradient(circle at 78% 86%, var(--page-accent), transparent 26%),
-    linear-gradient(180deg, var(--page-top) 0%, var(--page-bottom) 100%);
-  color: var(--text-primary);
-  transition: color 220ms ease;
+@layer base {
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  html, body, #root {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--workspace-bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  button, input, select, a {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button {
+    cursor: pointer;
+    color: inherit;
+    font-family: inherit;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.36;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--vermilion);
+    outline-offset: 2px;
+  }
 }
 
-#root {
-  min-height: 100vh;
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
-.app-theme-backdrop {
-  position: absolute;
-  inset: 0;
+.sona-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+/* ============================================================================
+   THE SPLIT MONOLITH — Full-Bleed Architectural Two-Chamber Shell
+   ============================================================================ */
+
+.sona-shell {
+  display: grid;
+  grid-template-columns: clamp(396px, 42vw, 550px) minmax(0, 1fr);
+  height: 100dvh;
+  width: 100vw;
   overflow: hidden;
+  background: var(--workspace-bg);
+}
+
+/* Subtle anodized grain overlay */
+.sona-grain {
+  position: fixed;
+  inset: 0;
   pointer-events: none;
-  z-index: 0;
+  z-index: 90;
+  opacity: 0.025;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
 }
+:root[data-theme="alabaster"] .sona-grain { opacity: 0.02; mix-blend-mode: multiply; }
+:root[data-material="solid"] .sona-grain,
+:root[data-material="solid"] .sona-deck-aura { display: none; }
 
-.app-theme-backdrop-layer {
-  position: absolute;
-  inset: -8%;
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: cover;
-  filter: saturate(1.04);
-  transform: scale(1.01);
-  will-change: opacity, filter, transform;
-}
+/* ============================================================================
+   LEFT CHAMBER: THE PHYSICAL HI-FI DECK (Always Alive!)
+   ============================================================================ */
 
-.app-theme-backdrop-layer-enter {
-  animation: artwork-theme-fade-in 640ms cubic-bezier(0.22, 0.61, 0.36, 1);
-}
-
-.app-theme-backdrop-wash {
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.04) 28%, rgba(255, 255, 255, 0.1) 100%),
-    radial-gradient(circle at top center, rgba(255, 255, 255, 0.18), transparent 34%);
-  mix-blend-mode: screen;
-  opacity: 0.38;
-}
-
-.artwork-crossfade-previous,
-.artwork-crossfade-current {
-  position: absolute;
-  inset: 0;
-  backface-visibility: hidden;
-  transform-origin: center;
-  will-change: opacity, transform, filter;
-}
-
-.artwork-crossfade-previous {
-  opacity: 1;
-  transform: scale(1);
-  filter: saturate(1);
-  transition:
-    opacity 640ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    transform 640ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    filter 640ms cubic-bezier(0.22, 0.61, 0.36, 1);
-}
-
-.artwork-crossfade-previous-exit {
-  opacity: 0;
-  transform: scale(0.988);
-  filter: saturate(0.98) blur(5px);
-}
-
-.artwork-crossfade-current {
-  opacity: 1;
-  transform: scale(1);
-  filter: saturate(1) blur(0);
-}
-
-.artwork-crossfade-current-prepared {
-  opacity: 0;
-  transform: scale(1.014);
-  filter: saturate(1.02) blur(8px);
-}
-
-.artwork-crossfade-current-enter {
-  animation: artwork-cover-fade-in 640ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
-}
-
-.dark .app-theme-backdrop-wash {
-  background:
-    linear-gradient(180deg, rgba(8, 12, 20, 0.38) 0%, rgba(8, 12, 20, 0.1) 32%, rgba(3, 6, 12, 0.56) 100%),
-    radial-gradient(circle at top center, rgba(142, 168, 255, 0.12), transparent 34%);
-  mix-blend-mode: normal;
-  opacity: 1;
-}
-
-@keyframes artwork-theme-fade-in {
-  0% {
-    opacity: 0;
-    filter: saturate(1.18) blur(22px);
-    transform: scale(1.05);
-  }
-
-  100% {
-    opacity: 1;
-    filter: saturate(1.04) blur(0);
-    transform: scale(1.01);
-  }
-}
-
-@keyframes artwork-cover-fade-in {
-  0% {
-    opacity: 0;
-    transform: scale(1.014);
-    filter: saturate(1.02) blur(8px);
-  }
-
-  100% {
-    opacity: 1;
-    transform: scale(1);
-    filter: saturate(1) blur(0);
-  }
-}
-
-.surface-card {
-  background: var(--surface-elevated);
-  border-color: var(--surface-border);
-  box-shadow: var(--surface-shadow);
-  backdrop-filter: blur(16px);
-  background-clip: padding-box;
-  transition:
-    background 360ms ease,
-    border-color 320ms ease,
-    box-shadow 360ms ease;
-}
-
-.surface-card-strong {
-  background:
-    radial-gradient(circle at 18% 0%, var(--player-tint), transparent 34%),
-    linear-gradient(180deg, color-mix(in srgb, var(--surface-elevated) 94%, white 6%) 0%, var(--surface-elevated) 100%);
-  border-color: color-mix(in srgb, var(--surface-border) 82%, var(--dynamic-ring) 18%);
-  box-shadow: var(--surface-shadow-strong);
-  background-clip: padding-box;
-  transition:
-    background 380ms ease,
-    border-color 320ms ease,
-    box-shadow 360ms ease;
-}
-
-.discover-horizontal-rail-viewport {
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-x: contain;
-  scroll-behavior: auto;
-}
-
-.discover-horizontal-rail[data-scroll-state="active"] .discover-horizontal-rail-viewport,
-.discover-horizontal-rail[data-scroll-state="settling"] .discover-horizontal-rail-viewport {
-  scroll-snap-type: none;
-}
-
-.discover-rail-item {
-  --discover-rail-emphasis: 0;
-  --discover-rail-layout-emphasis: var(--discover-rail-emphasis);
-  --discover-rail-visual-emphasis: var(--discover-rail-emphasis);
-  --discover-rail-base-rem: 19.25;
-  --discover-rail-grow-rem: 6.25;
-  --discover-rail-max-size: 82vw;
+.sona-deck {
   position: relative;
-  flex-grow: 0;
-  flex-shrink: 0;
-  flex-basis:
-    min(
-      var(--discover-rail-max-size),
-      calc(
-        (
-            var(--discover-rail-base-rem) +
-              (var(--discover-rail-grow-rem) * var(--discover-rail-layout-emphasis))
-          ) * 1rem
-      )
-    );
-  width:
-    min(
-      var(--discover-rail-max-size),
-      calc(
-        (
-            var(--discover-rail-base-rem) +
-              (var(--discover-rail-grow-rem) * var(--discover-rail-layout-emphasis))
-          ) * 1rem
-      )
-    );
-  padding-bottom: calc(2.25rem + (var(--discover-rail-layout-emphasis) * 0.625rem));
-  margin-inline-end: calc(0.125rem + (var(--discover-rail-layout-emphasis) * 1rem));
-  z-index: 0;
-  transition:
-    flex-basis 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    width 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    margin-inline-end 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    padding-bottom 260ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.discover-horizontal-rail[data-scroll-state="active"] .discover-rail-item,
-.discover-horizontal-rail[data-scroll-state="settling"] .discover-rail-item {
-  --discover-rail-layout-emphasis: var(
-    --discover-rail-frozen-emphasis,
-    var(--discover-rail-emphasis)
-  );
-  transition: none;
-}
-
-.discover-rail-item-track {
-  --discover-rail-base-rem: 17.5;
-  --discover-rail-grow-rem: 6.5;
-  --discover-rail-max-size: 78vw;
-}
-
-.discover-rail-item-collection {
-  --discover-rail-base-rem: 18.25;
-  --discover-rail-grow-rem: 8.5;
-  --discover-rail-max-size: 82vw;
-}
-
-.discover-rail-card {
-  transform:
-    translate3d(0, calc(var(--discover-rail-visual-emphasis) * -12px), 0)
-    scale(calc(1 + (var(--discover-rail-visual-emphasis) * 0.052)));
-  transform-origin: left top;
-  will-change: transform, box-shadow, border-color, background;
-  backface-visibility: hidden;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--deck-bg);
+  border-right: 1px solid var(--hairline);
+  overflow: hidden;
   isolation: isolate;
+}
+
+.sona-deck-aura {
+  position: absolute;
+  inset: -10%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 48% 36%, var(--accent-aura), transparent 60%),
+    radial-gradient(circle at 18% 82%, var(--accent-aura-2), transparent 55%);
+  transition: background 1000ms var(--ease-ambient);
+}
+
+/* Deck Top Strip (50px) */
+.sona-deck-bar {
+  height: 50px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 22px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.sona-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+.sona-led {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  transition: background 240ms ease, box-shadow 240ms ease;
+}
+
+.sona-led.is-live {
+  background: var(--signal-ok);
+  box-shadow: 0 0 10px var(--signal-ok);
+}
+
+.sona-led.is-playing {
+  background: var(--vermilion);
+  box-shadow: 0 0 12px var(--vermilion);
+  animation: sona-pulse 2s ease-in-out infinite;
+}
+
+.sona-led.is-warn {
+  background: var(--signal-warn);
+  animation: sona-pulse 1s ease-in-out infinite;
+}
+
+.sona-led.is-err {
+  background: var(--signal-err);
+}
+
+@keyframes sona-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(1.25); }
+}
+
+.sona-wordmark {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  color: var(--ink);
+}
+
+.sona-bar-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sona-tool-btn {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  display: grid;
+  place-items: center;
+  transition: all 140ms ease;
+}
+.sona-tool-btn:hover {
+  color: var(--ink);
+  background: var(--panel-bg);
+  border-color: var(--hairline);
+}
+.sona-tool-btn.is-active {
+  color: var(--vermilion);
+  border-color: var(--vermilion);
+  background: var(--vermilion-soft);
+}
+
+/* Deck Centerpiece: Sculptural Vinyl Turntable + Sleeve */
+.sona-deck-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 20px clamp(22px, 3vw, 40px) 16px;
+  gap: clamp(16px, 2.4vh, 26px);
+}
+
+.sona-turntable-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 0;
+}
+
+.sona-vinyl-assembly {
+  position: relative;
+  width: clamp(190px, 27vh, 290px);
+  aspect-ratio: 1;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  padding: 0;
+  transform: translateX(0);
+  transition: transform 700ms var(--ease-expo);
+}
+
+.sona-vinyl-assembly.is-playing {
+  transform: translateX(-19%);
+}
+
+/* The Physical 33⅓ RPM Grooved Vinyl Record Peeking Out
+   Default: Smoked Translucent Marble Colored Vinyl (OKLCH artwork-matched)
+   Optional [data-vinyl="classic"]: Audiophile 180g Black Vinyl + Rim Strobe */
+.sona-disc {
+  position: absolute;
+  top: 4%;
+  left: 4%;
+  width: 92%;
+  height: 92%;
+  border-radius: 50%;
+  background: oklch(26% calc(var(--seed-c) * 1.12) var(--seed-h));
+  border: 1px solid oklch(78% calc(var(--seed-c) * 1.15) var(--seed-h) / 0.42);
+  box-shadow:
+    inset 0 0 18px oklch(74% calc(var(--seed-c) * 1.2) var(--seed-h) / 0.24),
+    0 22px 48px -12px rgba(0, 0, 0, 0.72),
+    0 0 34px -10px oklch(58% calc(var(--seed-c) * 1.15) var(--seed-h) / 0.36);
+  transform: translateX(14%);
   transition:
-    transform 360ms cubic-bezier(0.22, 1, 0.36, 1),
-    background 360ms ease,
-    border-color 320ms ease,
-    box-shadow 360ms ease;
+    transform 750ms var(--ease-expo),
+    background 900ms var(--ease-ambient),
+    border-color 900ms var(--ease-ambient),
+    box-shadow 900ms var(--ease-ambient);
+  z-index: 0;
+  overflow: hidden;
 }
 
-.discover-horizontal-rail[data-scroll-state="active"] .discover-rail-card {
-  transition:
-    transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
-    background 240ms ease,
-    border-color 220ms ease,
-    box-shadow 240ms ease;
-}
-
-.discover-horizontal-rail[data-scroll-state="settling"] .discover-rail-card {
-  transition:
-    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
-    background 280ms ease,
-    border-color 260ms ease,
-    box-shadow 280ms ease;
-}
-
-.discover-rail-item > .discover-rail-card {
-  width: 100%;
-}
-
-.discover-rail-item[data-featured="true"] {
+/* Fixed studio overhead light catching the spinning translucent vinyl */
+.sona-disc::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 28deg,
+    transparent 0deg 58deg,
+    rgba(255, 255, 255, 0.14) 80deg,
+    transparent 108deg 238deg,
+    rgba(255, 255, 255, 0.1) 260deg,
+    transparent 288deg 360deg
+  );
+  pointer-events: none;
   z-index: 2;
 }
 
-.discover-rail-item[data-featured="true"] > .discover-rail-card {
-  background:
-    radial-gradient(circle at top center, var(--player-tint), transparent 44%),
-    radial-gradient(circle at bottom right, var(--accent-soft), transparent 40%),
-    linear-gradient(180deg, color-mix(in srgb, var(--surface-elevated) 92%, white 8%) 0%, var(--surface-elevated) 100%);
-  border-color: color-mix(in srgb, var(--surface-border) 76%, var(--dynamic-ring) 24%);
-  box-shadow:
-    0 22px 56px -30px var(--accent-glow),
-    var(--surface-shadow-strong);
+.sona-vinyl-assembly.is-playing .sona-disc {
+  transform: translateX(46%);
 }
 
-.discover-rail-card-media,
-.discover-artwork-media {
-  transform: translateZ(0);
-  backface-visibility: hidden;
+/* Default Colored Vinyl Spinner: Smoked Translucent Marble Swirl */
+.sona-disc-spinner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  will-change: transform;
+  background:
+    /* Translucent rim highlight */
+    radial-gradient(
+      circle at 50% 50%,
+      transparent 0 88%,
+      oklch(82% calc(var(--seed-c) * 1.2) var(--seed-h) / 0.28) 95%,
+      oklch(90% calc(var(--seed-c) * 0.9) var(--seed-h) / 0.42) 100%
+    ),
+    /* Organic asymmetric marble smoke lobes (rotates smoothly with the record!) */
+    radial-gradient(
+      circle at 26% 24%,
+      oklch(62% calc(var(--seed-c) * 1.32) var(--seed-h) / 0.56) 0%,
+      transparent 52%
+    ),
+    radial-gradient(
+      circle at 78% 72%,
+      oklch(48% calc(var(--seed-c) * 1.2) calc(var(--seed-h) + 36) / 0.52) 0%,
+      transparent 48%
+    ),
+    radial-gradient(
+      circle at 72% 22%,
+      oklch(14% calc(var(--seed-c) * 0.45) var(--seed-h) / 0.72) 0%,
+      transparent 46%
+    ),
+    /* Rotating marble color vein bands */
+    conic-gradient(
+      from 0deg,
+      oklch(44% calc(var(--seed-c) * 1.22) var(--seed-h) / 0.52) 0deg 38deg,
+      oklch(17% calc(var(--seed-c) * 0.6) var(--seed-h) / 0.72) 88deg 145deg,
+      oklch(52% calc(var(--seed-c) * 1.25) calc(var(--seed-h) + 28) / 0.48) 190deg 232deg,
+      oklch(15% calc(var(--seed-c) * 0.5) calc(var(--seed-h) - 18) / 0.76) 285deg 326deg,
+      oklch(44% calc(var(--seed-c) * 1.22) var(--seed-h) / 0.52) 360deg
+    ),
+    oklch(24% calc(var(--seed-c) * 1.05) var(--seed-h));
+  animation: sona-spin 4.8s linear infinite;
+  animation-play-state: paused;
+}
+
+/* Pressed translucent micro-grooves + silent LP track-band rings */
+.sona-disc-spinner::before {
+  content: "";
+  position: absolute;
+  inset: 2%;
+  border-radius: 50%;
+  background:
+    conic-gradient(
+      from 16deg,
+      rgba(255, 255, 255, 0.14) 0deg 12deg,
+      transparent 38deg 178deg,
+      rgba(255, 255, 255, 0.08) 196deg 212deg,
+      transparent 236deg 348deg,
+      rgba(255, 255, 255, 0.14) 360deg
+    ),
+    radial-gradient(
+      circle at 50% 50%,
+      transparent 0 55%,
+      rgba(255, 255, 255, 0.11) 55.4% 56.1%,
+      transparent 56.5% 75.5%,
+      rgba(255, 255, 255, 0.09) 75.9% 76.5%,
+      transparent 76.9%
+    ),
+    repeating-radial-gradient(
+      circle at 50% 50%,
+      rgba(255, 255, 255, 0.045) 0px,
+      rgba(255, 255, 255, 0.045) 1.6px,
+      rgba(0, 0, 0, 0.24) 2.2px,
+      rgba(0, 0, 0, 0.24) 3.8px
+    );
+  pointer-events: none;
+}
+
+/* Subtle run-in groove rotation reference dot */
+.sona-disc-spinner::after {
+  content: "";
+  position: absolute;
+  top: 7.5%;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 0 8px oklch(85% calc(var(--seed-c) * 1.2) var(--seed-h) / 0.85);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* OPTIONAL: Classic 180g Audiophile Black Vinyl Pressing */
+:root[data-vinyl="classic"] .sona-disc {
+  background: #0d0d10;
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 22px 48px -12px rgba(0, 0, 0, 0.72);
+}
+
+:root[data-vinyl="classic"] .sona-disc-spinner {
+  background:
+    conic-gradient(
+      from 0deg,
+      rgba(255, 255, 255, 0.13) 0deg 14deg,
+      transparent 34deg 148deg,
+      rgba(255, 255, 255, 0.06) 172deg 196deg,
+      transparent 224deg 332deg,
+      rgba(255, 255, 255, 0.13) 360deg
+    ),
+    repeating-conic-gradient(
+      from 0deg,
+      rgba(255, 255, 255, 0.22) 0deg 1.4deg,
+      transparent 1.4deg 10deg
+    ),
+    repeating-radial-gradient(
+      circle at 50% 50%,
+      #16161b 0px,
+      #16161b 1.8px,
+      #0b0b0e 2.4px,
+      #0b0b0e 4px
+    );
+}
+
+:root[data-vinyl="classic"] .sona-disc-spinner::before {
+  inset: 4.5%;
+  background:
+    conic-gradient(
+      from 12deg,
+      rgba(255, 255, 255, 0.14) 0deg 10deg,
+      transparent 38deg 178deg,
+      rgba(255, 255, 255, 0.08) 192deg 204deg,
+      transparent 234deg 350deg,
+      rgba(255, 255, 255, 0.14) 360deg
+    ),
+    radial-gradient(
+      circle at 50% 50%,
+      transparent 0 56%,
+      rgba(255, 255, 255, 0.07) 56.4% 57%,
+      transparent 57.4% 76%,
+      rgba(255, 255, 255, 0.06) 76.4% 77%,
+      transparent 77.4%
+    ),
+    repeating-radial-gradient(
+      circle at 50% 50%,
+      #15151a 0px,
+      #15151a 1.8px,
+      #0a0a0d 2.3px,
+      #0a0a0d 3.9px
+    );
+}
+
+:root[data-vinyl="classic"] .sona-disc-spinner::after {
+  width: 6px;
+  height: 6px;
+  background: var(--vermilion);
+  box-shadow: 0 0 8px var(--vermilion);
+}
+
+.sona-vinyl-assembly.is-playing .sona-disc-spinner {
+  animation-play-state: running;
+}
+
+.sona-disc-label {
+  width: 36%;
+  height: 36%;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid rgba(0, 0, 0, 0.62);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.22);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  position: relative;
+  z-index: 1;
+}
+
+/* Side-A printed stripe on center label so label rotation is super clear */
+.sona-disc-label::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: linear-gradient(
+    90deg,
+    transparent 0 46%,
+    var(--vermilion) 46% 54%,
+    transparent 54% 100%
+  );
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.sona-disc-label img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.82;
+}
+
+.sona-disc-spindle {
+  position: absolute;
+  width: 18%;
+  height: 18%;
+  border-radius: 50%;
+  background: var(--deck-bg);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+@keyframes sona-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* The 12-inch Matte Record Sleeve */
+.sona-sleeve-front {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--panel-bg);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: 0 28px 64px -20px rgba(0, 0, 0, 0.78);
+}
+
+.sona-sleeve-front > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Bespoke YouTube Video Archival Sleeve (Criterion / Japanese LaserDisc Edition) */
+.sona-sleeve-front.is-video {
+  background:
+    radial-gradient(
+      circle at 18% 12%,
+      oklch(52% calc(var(--seed-c) * 1.1) var(--seed-h) / 0.24),
+      transparent 60%
+    ),
+    linear-gradient(160deg, var(--panel-bg) 0%, var(--recessed-bg) 100%);
+  border-color: color-mix(in oklch, var(--accent) 34%, var(--hairline-strong));
+}
+
+.sona-video-jacket {
+  width: 100%;
+  height: 100%;
+  padding: 12px 12px 13px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+
+.sona-video-jacket-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sona-video-jacket-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--ink-2);
+}
+
+.sona-video-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--vermilion);
+  box-shadow: 0 0 6px var(--vermilion);
+}
+
+.sona-video-aperture {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 2px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #070709;
+  box-shadow: 0 10px 24px -10px rgba(0, 0, 0, 0.72);
+  flex-shrink: 0;
+}
+
+:root[data-theme="alabaster"] .sona-video-aperture {
+  border-color: rgba(18, 18, 16, 0.16);
+}
+
+.sona-video-aperture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sona-video-jacket-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  border-top: 1px solid var(--hairline);
+  padding-top: 7px;
+}
+
+.sona-video-jacket-title {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sona-video-jacket-artist {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sona-sleeve-badge {
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgba(9, 9, 11, 0.72);
+  backdrop-filter: blur(8px);
+  color: #f5f3ee;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.sona-vinyl-assembly:hover .sona-sleeve-badge {
+  opacity: 1;
+}
+
+/* Deck Track Monograph */
+.sona-deck-info {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sona-deck-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sona-deck-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.2rem, 1.8vw, 1.55rem);
+  font-weight: 750;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sona-deck-artist-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+
+.sona-link-inline {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+  font-weight: 500;
+  text-align: left;
+  transition: color 140ms ease;
+}
+.sona-link-inline:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Hardware Telemetry Strip */
+.sona-telemetry-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.sona-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2.5px 7px;
+  border-radius: 3px;
+  border: 1px solid var(--hairline);
+  background: var(--panel-bg);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: var(--ink-2);
+  text-transform: uppercase;
+}
+
+.sona-chip.is-hot {
+  border-color: var(--vermilion);
+  background: var(--vermilion-soft);
+  color: var(--vermilion);
+}
+
+.sona-chip.is-accent {
+  border-color: color-mix(in oklch, var(--accent) 45%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Precision Scrubber + Tactile Hardware Transport Block */
+.sona-controls-block {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px clamp(22px, 3vw, 40px) 18px;
+  border-top: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--deck-bg) 82%, var(--panel-bg) 18%);
+}
+
+.sona-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sona-rail-wrap {
+  position: relative;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.sona-rail-track {
+  position: relative;
+  width: 100%;
+  height: 3px;
+  background: var(--hairline-strong);
+  border-radius: 2px;
+  overflow: hidden;
+  transition: height 140ms ease;
+}
+
+.sona-rail-wrap:hover .sona-rail-track,
+.sona-rail-wrap.is-dragging .sona-rail-track {
+  height: 5px;
+}
+
+.sona-rail-fill {
+  height: 100%;
+  width: var(--live-progress, 0%);
+  background: var(--vermilion);
+  will-change: width;
+}
+
+.sona-rail-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.sona-time-row {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.sona-transport-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sona-transport-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sona-play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  min-width: 110px;
+  padding: 0 18px;
+  border-radius: 6px;
+  border: 0;
+  background: var(--ink);
+  color: var(--deck-bg);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  transition: transform 160ms var(--ease-spring), opacity 140ms ease;
+}
+.sona-play-btn:hover { opacity: 0.9; transform: translateY(-1px); }
+.sona-play-btn:active { transform: scale(0.97); }
+
+.sona-hw-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--panel-bg);
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  transition: all 140ms ease;
+}
+.sona-hw-btn:hover {
+  background: var(--panel-hover);
+  border-color: var(--ink-2);
+}
+.sona-hw-btn.is-active {
+  border-color: var(--vermilion);
+  background: var(--vermilion-soft);
+  color: var(--vermilion);
+}
+
+/* Integrated Linear Volume Fader */
+.sona-vol-fader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 118px;
+  max-width: 146px;
+  flex: 1;
+}
+
+.sona-vol-track {
+  position: relative;
+  flex: 1;
+  height: 22px;
+  display: flex;
+  align-items: center;
+}
+
+.sona-vol-bg {
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--hairline-strong);
+  overflow: hidden;
+}
+
+.sona-vol-fill {
+  height: 100%;
+  background: var(--ink);
+}
+
+.sona-vol-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* Deck Footer: Always-visible Up Next Strip */
+.sona-upnext-bar {
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 22px;
+  border-top: 1px solid var(--hairline);
+  background: var(--recessed-bg);
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  width: 100%;
+  text-align: left;
+  transition: background 140ms ease;
+}
+.sona-upnext-bar:hover {
+  background: var(--panel-bg);
+}
+
+/* ============================================================================
+   RIGHT CHAMBER: THE LIVING STUDIO WORKSPACE
+   ============================================================================ */
+
+.sona-workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--workspace-bg);
+  position: relative;
+}
+
+/* Omnibar Search Strip (50px — exact horizontal alignment with Deck bar!) */
+.sona-omnibar {
+  height: 50px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 clamp(18px, 2.8vw, 36px);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--workspace-bg);
+}
+
+.sona-omnibar-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 500;
+  outline: none;
+}
+.sona-omnibar-input::placeholder {
+  color: var(--ink-3);
+}
+
+.sona-kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--panel-bg);
+  color: var(--ink-3);
+}
+
+/* Architectural Swiss Index Strip (44px) */
+.sona-index-bar {
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  padding: 0 clamp(18px, 2.8vw, 36px);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--workspace-bg);
+}
+
+.sona-index-tabs {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 24px;
+}
+
+.sona-index-rail {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--vermilion);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--vermilion) 55%, transparent);
+  pointer-events: none;
+  will-change: transform, width, opacity;
+  transition:
+    transform 360ms var(--ease-expo),
+    width 320ms var(--ease-expo),
+    opacity 180ms ease;
+}
+
+.sona-index-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  transition: color 150ms ease;
+}
+
+.sona-index-btn .num {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+.sona-index-btn:hover {
+  color: var(--ink-2);
+}
+
+.sona-index-btn[aria-current="page"] {
+  color: var(--ink);
+}
+
+.sona-index-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--panel-bg);
+  border: 1px solid var(--hairline);
+  color: var(--ink-2);
+}
+
+/* Workspace Scroll Canvas */
+.sona-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: clamp(20px, 2.6vw, 32px) clamp(18px, 2.8vw, 36px) 40px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hairline-strong) transparent;
+}
+
+.sona-pane.is-lyrics {
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.sona-pane-stage {
+  min-height: 100%;
   will-change: transform, opacity;
 }
 
-.player-marquee {
-  display: block;
-  overflow: hidden;
-  min-width: 0;
-  max-width: 100%;
+.sona-pane-stage.is-lyrics {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
-.player-marquee-overflowing {
-  mask-image: linear-gradient(
-    to right,
-    transparent 0%,
-    black 7%,
-    black 93%,
-    transparent 100%
-  );
-  -webkit-mask-image: linear-gradient(
-    to right,
-    transparent 0%,
-    black 7%,
-    black 93%,
-    transparent 100%
-  );
+/* ============================================================================
+   SONA MOTION CHOREOGRAPHY — Precision Air-Damped Swiss Instrument Transitions
+   ============================================================================ */
+
+@keyframes sona-enter-forward {
+  from {
+    opacity: 0;
+    transform: translate3d(18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
-.player-marquee-track {
-  display: inline-flex;
-  min-width: 100%;
-  align-items: center;
-  gap: 0;
-  white-space: nowrap;
+@keyframes sona-enter-backward {
+  from {
+    opacity: 0;
+    transform: translate3d(-18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
-.player-marquee-item {
+@keyframes sona-enter-drill {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes sona-enter-back {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes sona-enter-search {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sona-record-drop {
+  from {
+    opacity: 0.45;
+    transform: translate3d(0, 8px, 0) scale(0.982);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes sona-cinema-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sona-cinema-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes sona-dialog-surface-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.972);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes sona-dialog-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.sona-motion-forward {
+  animation: sona-enter-forward 310ms var(--ease-expo) both;
+}
+
+.sona-motion-backward {
+  animation: sona-enter-backward 310ms var(--ease-expo) both;
+}
+
+.sona-motion-drill {
+  animation: sona-enter-drill 340ms var(--ease-expo) both;
+}
+
+.sona-motion-back {
+  animation: sona-enter-back 260ms var(--ease-expo) both;
+}
+
+.sona-motion-search {
+  animation: sona-enter-search 240ms var(--ease-expo) both;
+}
+
+.sona-motion-subpane {
+  animation: sona-enter-search 260ms var(--ease-expo) both;
+}
+
+.sona-record-enter {
+  animation: sona-record-drop 440ms var(--ease-expo) both;
+}
+
+/* ============================================================================
+   KINETIC LYRICS WALL (Fills Right Chamber beside Spinning Vinyl!)
+   ============================================================================ */
+
+.sona-lyrics-mask {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  mask-image: linear-gradient(180deg, transparent 0%, #000 13%, #000 87%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 13%, #000 87%, transparent 100%);
+}
+
+.sona-lyrics-scroll {
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 0 4px;
+}
+.sona-lyrics-scroll::-webkit-scrollbar { display: none; }
+
+.sona-lyric-row {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  width: 100%;
+  padding: 12px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  color: var(--ink-3);
+  font-family: var(--font-display);
+  font-size: clamp(1.1rem, 1.45vw, 1.38rem);
+  font-weight: 600;
+  line-height: 1.46;
+  letter-spacing: -0.02em;
+  transform-origin: left center;
+  transition: opacity 280ms var(--ease-expo), transform 320ms var(--ease-expo), color 220ms ease, background 140ms ease;
+}
+
+.sona-lyric-row:hover {
+  background: var(--panel-bg);
+  color: var(--ink);
+  opacity: 0.94 !important;
+}
+
+.sona-lyric-row.is-active {
+  color: var(--ink);
+  font-size: clamp(1.55rem, 2.35vw, 2.3rem);
+  font-weight: 750;
+  letter-spacing: -0.035em;
+}
+
+.sona-lyric-row.is-near {
+  color: var(--ink-2);
+}
+
+.sona-lyric-ts {
   flex-shrink: 0;
-  min-width: max-content;
-  padding-right: var(--marquee-gap, 32px);
+  width: 40px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity 160ms ease;
 }
 
-.player-marquee-track-running {
-  animation: player-marquee-scroll var(--marquee-duration, 12s) linear infinite;
+.sona-lyric-row:hover .sona-lyric-ts,
+.sona-lyric-row.is-active .sona-lyric-ts {
+  opacity: 0.8;
+  color: var(--vermilion);
 }
 
-@keyframes player-marquee-scroll {
-  from {
-    transform: translateX(0);
-  }
+/* ============================================================================
+   SWISS NUMBERED TRACK LEDGER (Shared across Queue, Search, Vault, Inspector!)
+   ============================================================================ */
 
-  to {
-    transform: translateX(calc(-1 * var(--marquee-distance, 0px)));
-  }
+.sona-ledger {
+  display: flex;
+  flex-direction: column;
 }
 
-.surface-muted {
-  background: var(--surface-muted);
-  border-color: var(--surface-border);
-}
-
-.surface-subtle {
-  background: var(--surface-subtle);
-  border-color: var(--surface-border);
-}
-
-.text-tone-primary {
-  color: var(--text-primary);
-}
-
-.text-tone-secondary {
-  color: var(--text-secondary);
-}
-
-.text-tone-muted {
-  color: var(--text-muted);
-}
-
-.desktop-player-shell {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-}
-
-.desktop-side-panel {
-  position: relative;
-  isolation: isolate;
-}
-
-.desktop-side-panel::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    inset 0 -1px 0 rgba(148, 163, 184, 0.06);
-  pointer-events: none;
-}
-
-.desktop-player-shell::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background:
-    radial-gradient(circle at 16% 18%, var(--player-tint), transparent 30%),
-    radial-gradient(circle at 82% 86%, var(--accent-soft), transparent 24%),
-    linear-gradient(180deg, transparent 0%, rgba(255, 255, 255, 0.02) 100%);
-  pointer-events: none;
-  transition: background 380ms ease;
-}
-
-.desktop-segmented {
-  background: color-mix(in srgb, var(--surface-subtle) 88%, var(--accent-soft) 12%);
-  border: 1px solid var(--surface-border);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 12px 30px -24px rgba(15, 23, 42, 0.22);
-}
-
-.desktop-segmented-indicator {
-  background: color-mix(in srgb, var(--surface-elevated) 92%, white 8%);
-  box-shadow:
-    0 14px 28px -24px rgba(15, 23, 42, 0.34),
-    inset 0 1px 0 rgba(255, 255, 255, 0.6);
-}
-
-.desktop-command-button {
-  background: var(--surface-subtle);
-  border-color: var(--surface-border);
-  color: var(--text-primary);
-  box-shadow: var(--surface-shadow);
-}
-
-.desktop-command-button:hover {
-  background: var(--surface-muted);
-}
-
-@media (min-width: 1024px) {
-  .desktop-scrollbar {
-    scrollbar-gutter: stable;
-    scrollbar-width: thin;
-    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-  }
-
-  .desktop-scrollbar::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-  }
-
-  .desktop-scrollbar::-webkit-scrollbar-track {
-    background: var(--scrollbar-track);
-    border-radius: 9999px;
-  }
-
-  .desktop-scrollbar::-webkit-scrollbar-thumb {
-    background: var(--scrollbar-thumb);
-    border: 2px solid var(--scrollbar-track);
-    border-radius: 9999px;
-  }
-
-  .desktop-scrollbar:hover::-webkit-scrollbar-thumb {
-    background: color-mix(in srgb, var(--scrollbar-thumb) 82%, black 18%);
-  }
-}
-
-/* 安全區域支援 */
-@supports (padding-bottom: env(safe-area-inset-bottom)) {
-  .pb-safe {
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-
-  .pb-safe-plus-20 {
-    padding-bottom: calc(5rem + env(safe-area-inset-bottom));
-  }
-}
-
-/* 標籤切換淡入淡出 */
-.tab-content-enter {
-  animation: fadeIn 0.2s ease-out forwards;
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-/* 手機版搜尋頁面從右側滑入/滑出 */
-.mobile-search-enter {
-  animation: slideInFromRight 0.3s cubic-bezier(0.32, 0.72, 0, 1) forwards;
-}
-
-.mobile-search-exit {
-  animation: slideOutToRight 0.3s cubic-bezier(0.32, 0.72, 0, 1) forwards;
-}
-
-@keyframes slideInFromRight {
-  from {
-    transform: translateX(100%);
-    opacity: 0;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
-
-@keyframes slideOutToRight {
-  from {
-    transform: translateX(0);
-    opacity: 1;
-  }
-  to {
-    transform: translateX(100%);
-    opacity: 0;
-  }
-}
-
-/* 長列表渲染成本控制:視窗外的列不做 layout/paint,離屏專輯圖的解碼記憶體可被回收。
-   contain-intrinsic-size 提供離屏時的預估高度,避免捲動條跳動。 */
-.cv-auto {
+.sona-row {
+  display: grid;
+  grid-template-columns: 32px 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--hairline);
+  transition: background 130ms ease;
   content-visibility: auto;
-  contain-intrinsic-size: auto 76px;
+  contain-intrinsic-size: auto 64px;
 }
 
-.cv-auto-card {
+.sona-row:hover {
+  background: var(--panel-bg);
+}
+
+.sona-row.is-highlight {
+  background: var(--accent-soft);
+  border-bottom-color: color-mix(in oklch, var(--accent) 30%, transparent);
+}
+
+.sona-row-idx {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-3);
+  text-align: center;
+}
+
+.sona-row-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--panel-bg);
+  border: 1px solid var(--hairline);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.sona-row-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sona-row-main {
+  min-width: 0;
+}
+
+.sona-row-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sona-row-title span.text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sona-row-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sona-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ============================================================================
+   EXPLORE CRATES (Editorial Vinyl Record Store)
+   ============================================================================ */
+
+.sona-crates {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.sona-editorial-banner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 170px;
+  gap: 24px;
+  align-items: center;
+  padding: 22px 24px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--panel-bg);
+}
+
+.sona-editorial-banner h1 {
+  margin: 8px 0 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.55rem, 2.5vw, 2.25rem);
+  font-weight: 750;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+}
+
+.sona-editorial-banner h1 em {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-weight: 400;
+  color: var(--vermilion);
+}
+
+.sona-editorial-cover {
+  width: 170px;
+  aspect-ratio: 1;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  background: var(--deck-bg);
+}
+.sona-editorial-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sona-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: 1;
+  min-width: 0;
+  padding-right: 28px;
+  mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 28px), transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 28px), transparent 100%);
+}
+.sona-pill-row::-webkit-scrollbar { display: none; }
+
+.sona-pill {
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 4px;
+  border: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: all 140ms ease;
+}
+.sona-pill:hover {
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+.sona-pill[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--deck-bg);
+  border-color: transparent;
+  font-weight: 650;
+}
+
+.sona-shelf {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: clamp(150px, 13vw, 184px);
+  gap: 18px;
+  overflow-x: auto;
+  padding-bottom: 12px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hairline-strong) transparent;
+}
+
+.sona-crate-card {
+  min-width: 0;
+  scroll-snap-align: start;
   content-visibility: auto;
   contain-intrinsic-size: auto 260px;
+}
+
+.sona-crate-art {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--panel-bg);
+  border: 1px solid var(--hairline);
+}
+.sona-crate-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 340ms var(--ease-expo);
+}
+.sona-crate-card:hover .sona-crate-art img {
+  transform: scale(1.045);
+}
+
+.sona-crate-add {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 34px;
+  height: 34px;
+  border-radius: 4px;
+  border: 0;
+  background: var(--ink);
+  color: var(--deck-bg);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+  transition: transform 160ms var(--ease-spring);
+}
+.sona-crate-add:hover { transform: scale(1.08); }
+
+/* ============================================================================
+   ZERO-CHROME CINEMA STAGE (/stage)
+   ============================================================================ */
+
+.sona-cinema {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  grid-template-columns: minmax(300px, 0.88fr) minmax(420px, 1.12fr);
+  gap: clamp(40px, 6vw, 96px);
+  align-items: center;
+  padding: clamp(32px, 5vw, 76px);
+  background: var(--deck-bg);
+  overflow: hidden;
+  animation: sona-cinema-backdrop-in 280ms var(--ease-expo) both;
+  transition: opacity 220ms var(--ease-expo), transform 220ms var(--ease-expo);
+}
+.sona-cinema.cursor-hidden { cursor: none; }
+.sona-cinema.is-exiting {
+  opacity: 0;
+  transform: scale(0.985);
+  pointer-events: none;
+}
+
+.sona-cinema-stage-left {
+  animation: sona-cinema-rise 520ms var(--ease-expo) both;
+}
+
+.sona-cinema-stage-right {
+  animation: sona-cinema-rise 540ms var(--ease-expo) 80ms both;
+}
+
+.sona-cinema-exit {
+  position: fixed;
+  top: 24px;
+  right: 28px;
+  z-index: 110;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 4px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--panel-bg);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  transition: opacity 280ms ease;
+}
+.sona-cinema.cursor-hidden .sona-cinema-exit { opacity: 0; pointer-events: none; }
+
+.sona-cinema-beam {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--hairline);
+}
+.sona-cinema-beam-fill {
+  height: 100%;
+  width: var(--live-progress, 0%);
+  background: var(--vermilion);
+  box-shadow: 0 0 16px var(--vermilion);
+}
+
+/* ============================================================================
+   NATIVE TOP-LAYER DIALOGS (Acoustic Settings & Playlist Picker)
+   ============================================================================ */
+
+.res-dialog {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  max-width: min(560px, calc(100vw - 24px));
+  width: 100%;
+  max-height: 86dvh;
+  overflow: visible;
+}
+.res-dialog::backdrop {
+  background: rgba(5, 5, 7, 0.72);
+  backdrop-filter: blur(8px);
+  animation: sona-dialog-backdrop-in 220ms ease both;
+}
+.res-dialog[open] .res-dialog-surface {
+  animation: sona-dialog-surface-in 280ms var(--ease-expo) both;
+}
+.res-dialog-surface {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-height: 86dvh;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--modal-bg);
+  box-shadow: var(--specular), 0 32px 84px rgba(0, 0, 0, 0.75);
+}
+.res-dialog-header {
+  position: relative;
+  padding: 18px 48px 14px 20px;
+  border-bottom: 1px solid var(--hairline);
+}
+.res-dialog-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.res-dialog-desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.res-dialog-body {
+  padding: 16px 20px 20px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.res-dialog-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 30px;
+  height: 30px;
+  border-radius: 4px;
+  border: 1px solid var(--hairline);
+  background: var(--panel-bg);
+  color: var(--ink-2);
+  display: grid;
+  place-items: center;
+}
+.res-dialog-close:hover { color: var(--ink); border-color: var(--hairline-strong); }
+
+/* Hardware Buttons */
+.sona-btn-solid {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 5px;
+  border: 0;
+  background: var(--ink);
+  color: var(--deck-bg);
+  font-size: 12.5px;
+  font-weight: 650;
+  transition: opacity 140ms ease;
+}
+.sona-btn-solid:hover { opacity: 0.88; }
+
+.sona-btn-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 5px;
+  border: 1px solid var(--hairline-strong);
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: background 140ms ease;
+}
+.sona-btn-outline:hover { background: var(--panel-bg); }
+
+.sona-input {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 5px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--recessed-bg);
+  color: var(--ink);
+  font-size: 13px;
+  outline: none;
+}
+.sona-input:focus { border-color: var(--vermilion); }
+
+.sona-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 260px;
+  text-align: center;
+  color: var(--ink-3);
+}
+.sona-empty h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.sona-empty p {
+  margin: 0;
+  max-width: 340px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+/* ============================================================================
+   MOBILE POCKET CONSOLE (< 960px) — Zero Double Bars, Pure Tactile Focus
+   ============================================================================ */
+
+.sona-mobile-shell {
+  display: none;
+}
+
+@media (max-width: 959px) {
+  .sona-shell {
+    display: none;
+  }
+
+  .sona-mobile-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    width: 100vw;
+    overflow: hidden;
+    background: var(--workspace-bg);
+  }
+
+  .sona-m-header {
+    height: 48px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--hairline);
+    background: var(--deck-bg);
+  }
+
+  .sona-m-body {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .sona-m-mini {
+    height: 52px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0 14px;
+    border-top: 1px solid var(--hairline-strong);
+    background: var(--deck-bg);
+  }
+
+  .sona-m-nav {
+    height: calc(54px + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    flex-shrink: 0;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    border-top: 1px solid var(--hairline);
+    background: var(--recessed-bg);
+  }
+
+  .sona-m-nav button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border: 0;
+    background: transparent;
+    color: var(--ink-3);
+    font-size: 10px;
+    font-weight: 600;
+    transition: color 180ms ease;
+  }
+
+  .sona-m-nav button svg {
+    transition: transform 240ms var(--ease-expo);
+  }
+
+  .sona-m-nav button[aria-current="page"] {
+    color: var(--vermilion);
+  }
+
+  .sona-m-nav button[aria-current="page"] svg {
+    transform: translateY(-1px) scale(1.08);
+  }
+
+  .sona-deck {
+    border-right: 0;
+  }
+
+  .sona-editorial-banner {
+    grid-template-columns: 1fr;
+    gap: 16px;
+    padding: 18px;
+  }
+  .sona-editorial-cover {
+    width: 100%;
+    max-width: 240px;
+  }
+
+  .sona-cinema {
+    grid-template-columns: 1fr;
+    padding: 24px 18px;
+    gap: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sona-disc-spinner { animation: none !important; }
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }

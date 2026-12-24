@@ -1,12 +1,9 @@
-# 多階段構建
-# Stage 1: 構建前端
+# 多階段精簡構建（零冗餘 node_modules、零重複 Deno runtime、單一前端）
 ARG APP_VERSION
 ARG APP_GIT_SHA=dev
 ARG YTDLP_VERSION=2026.08.19
 
-# Official multi-architecture Deno binary; no runtime download/evaluation installer.
-FROM denoland/deno:bin-2.9.6@sha256:4cf0029b9aeeeed5efcbb71828737f0d7c8c8a20072df960e51a5679ef0d21ba AS deno-runtime
-
+# Stage 1: 構建前端
 FROM node:24-slim AS frontend-builder
 ARG APP_VERSION
 ARG APP_GIT_SHA
@@ -24,7 +21,7 @@ ENV NODE_ENV=production
 WORKDIR /app/frontend
 RUN npm run build
 
-# Stage 2: 構建後端
+# Stage 2: 構建後端（bun build 產出單一自包含 dist/index.js，無需複製 node_modules）
 FROM oven/bun:1.3.14 AS backend-builder
 ARG APP_VERSION
 ARG APP_GIT_SHA
@@ -39,14 +36,13 @@ COPY scripts/check-playback.ts ./scripts/check-playback.ts
 COPY tsconfig.json ./
 RUN bun run build
 
-# Stage 3: 最終映像
+# Stage 3: 極簡執行期映像（內建 Bun 同時兼任 yt-dlp EJS JS runtime，省去 125MB Deno + 60MB node_modules）
 FROM oven/bun:1.3.14-slim
 ARG APP_VERSION
 ARG APP_GIT_SHA
 ARG YTDLP_VERSION
 WORKDIR /app
 
-# 安裝 mpv 與 pactl(音訊輸出切換用),並使用可控版本的 yt-dlp binary
 # hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends \
     mpv \
@@ -69,32 +65,25 @@ RUN set -euxo pipefail; \
     echo "${expected_sha}  /usr/local/bin/yt-dlp" | sha256sum -c -; \
     rm /tmp/yt-dlp-SHA2-256SUMS; \
     chmod +x /usr/local/bin/yt-dlp; \
-    yt-dlp --version
+    yt-dlp --version && mpv --version && bun --version
 
-COPY --from=deno-runtime /deno /usr/local/bin/deno
-RUN deno --version && yt-dlp --version && mpv --version
-
-# 複製構建產物
 COPY --from=backend-builder /app/dist ./dist
-COPY --from=backend-builder /app/node_modules ./node_modules
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 COPY package.json ./
 
-# 複製舊版 HTML5 前端（保留作為後備）
-COPY public/ ./public/
-
-# 環境變數
 ENV NODE_ENV=production
 ENV LOG_LEVEL=INFO
 ENV APP_VERSION=${APP_VERSION}
 ENV APP_GIT_SHA=${APP_GIT_SHA}
 ENV SYNC_STATE_DB_PATH=/data/sync-state.sqlite
+ENV APP_CACHE_DB_PATH=/data/app-cache.sqlite
+ENV YTDLP_JS_RUNTIMES=bun
 
 LABEL org.opencontainers.image.version="${APP_VERSION}"
 LABEL org.opencontainers.image.revision="${APP_GIT_SHA}"
 
 EXPOSE 3000
-# Folia bridge（FOLIA_BRIDGE=true 時啟用）
+# 選配 Folia bridge（FOLIA_BRIDGE=true 時啟用，主前端 /stage 已原生內建全螢幕舞台）
 EXPOSE 9863
 
 CMD ["bun", "run", "dist/index.js"]

@@ -235,6 +235,17 @@ export interface AudioOutputStatus {
   sinks: AudioSinkInfo[];
 }
 
+export interface AudioTelemetry {
+  source: "youtubei" | "invidious" | "yt-dlp" | "mpv-fallback";
+  codec?: string;
+  bitrate?: number;
+  loudnessLkfs?: number | null;
+  appliedGainDb?: number | null;
+  normalizationMode: "lufs-static" | "loudnorm" | "off";
+  cached?: boolean;
+  warmDeck?: boolean;
+}
+
 // 播放狀態
 export interface PlaybackState {
   isPlaying: boolean;
@@ -246,6 +257,9 @@ export interface PlaybackState {
   radioEnabled: boolean;
   lastPlayedTrack: Track | null;
   playbackSettings: PlaybackSettings;
+  syncedAt?: number; // 伺服器時間戳（ms），供前端 60fps 本地時鐘插值
+  preloadedTrackId?: string | null;
+  audioTelemetry?: AudioTelemetry | null;
 }
 
 export interface PlaybackProgress {
@@ -253,6 +267,7 @@ export interface PlaybackProgress {
   position: number; // 當前播放位置（秒）
   duration: number; // 總時長（秒）
   isPlaying: boolean;
+  syncedAt?: number;
 }
 
 // WebSocket 訊息類型
@@ -286,4 +301,9 @@ export interface StreamUrlResult {
   url: string;
   source: "youtubei" | "invidious" | "yt-dlp";
   bitrate?: number;
+  codec?: string;
+  loudnessLkfs?: number | null;
+  loudnessDb?: number | null;
+  expiresAt?: number;
+  cached?: boolean;
 }

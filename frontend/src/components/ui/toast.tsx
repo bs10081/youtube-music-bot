@@ -1,70 +1,92 @@
 import * as React from "react";
-import { cn } from "@/lib/utils";
+import { X } from "lucide-react";
 
-export interface ToastProps {
+type ToastType = "success" | "error" | "info";
+
+interface ToastItem {
+  id: number;
   message: string;
-  type?: "info" | "success" | "warning" | "error";
-  duration?: number;
+  type: ToastType;
 }
 
 interface ToastContextValue {
-  showToast: (props: ToastProps) => void;
+  showToast: (options: {
+    message: string;
+    type?: ToastType;
+    duration?: number;
+  }) => void;
 }
 
-const ToastContext = React.createContext<ToastContextValue | undefined>(
-  undefined,
-);
+const ToastContext = React.createContext<ToastContextValue>({
+  showToast: () => {},
+});
 
-export const useToast = () => {
-  const context = React.useContext(ToastContext);
-  if (!context) {
-    throw new Error("useToast must be used within ToastProvider");
-  }
-  return context;
-};
+let nextToastId = 1;
 
-export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({
-  children,
-}) => {
-  const [toasts, setToasts] = React.useState<
-    Array<ToastProps & { id: string }>
-  >([]);
+export function ToastProvider({ children }: { children: React.ReactNode }) {
+  const [toasts, setToasts] = React.useState<ToastItem[]>([]);
 
-  const showToast = React.useCallback((props: ToastProps) => {
-    const id = Math.random().toString(36).substring(7);
-    const duration = props.duration || 3000;
-
-    setToasts((prev) => [...prev, { ...props, id }]);
-
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((toast) => toast.id !== id));
-    }, duration);
+  const dismiss = React.useCallback((id: number) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  const showToast = React.useCallback(
+    ({
+      message,
+      type = "info",
+      duration = 3200,
+    }: {
+      message: string;
+      type?: ToastType;
+      duration?: number;
+    }) => {
+      const id = nextToastId++;
+      setToasts((prev) => [...prev.slice(-2), { id, message, type }]);
+      window.setTimeout(() => dismiss(id), duration);
+    },
+    [dismiss],
+  );
 
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
-      <div className="pointer-events-none fixed bottom-0 right-0 z-50 flex flex-col gap-2 p-4">
+      <div
+        aria-live="polite"
+        className="pointer-events-none fixed bottom-5 right-5 z-[120] flex flex-col gap-2"
+      >
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className={cn(
-              "pointer-events-auto rounded-[var(--app-radius-md)] border border-[color:var(--surface-border)] px-4 py-3 shadow-[var(--surface-shadow)] backdrop-blur-xl",
-              "animate-in slide-in-from-right-full",
-              toast.type === "success" &&
-                "bg-[var(--surface-overlay)] text-[var(--status-success-text)]",
-              toast.type === "error" &&
-                "bg-[var(--surface-overlay)] text-[var(--status-error-text)]",
-              toast.type === "warning" &&
-                "bg-[var(--surface-overlay)] text-[var(--status-warning-text)]",
-              (!toast.type || toast.type === "info") &&
-                "bg-[var(--surface-overlay)] text-[var(--text-primary)]",
-            )}
+            role="status"
+            className="pointer-events-auto flex items-center gap-3 rounded-[5px] border border-[var(--hairline-strong)] bg-[var(--modal-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--ink)] shadow-[0_18px_40px_rgba(0,0,0,0.45)]"
           >
-            {toast.message}
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{
+                background:
+                  toast.type === "error"
+                    ? "var(--signal-err)"
+                    : toast.type === "success"
+                      ? "var(--signal-ok)"
+                      : "var(--vermilion)",
+              }}
+            />
+            <span>{toast.message}</span>
+            <button
+              type="button"
+              onClick={() => dismiss(toast.id)}
+              aria-label="關閉通知"
+              className="ml-1 border-0 bg-transparent p-0.5 text-[var(--ink-3)] hover:text-[var(--ink)]"
+            >
+              <X size={13} />
+            </button>
           </div>
         ))}
       </div>
     </ToastContext.Provider>
   );
-};
+}
+
+export function useToast() {
+  return React.useContext(ToastContext);
+}

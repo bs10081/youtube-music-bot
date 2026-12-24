@@ -8,21 +8,29 @@ export interface AppMetadata {
   environment: string;
 }
 
+let cachedGitSha: string | null = null;
+
 function readGitSha(): string {
   if (process.env.APP_GIT_SHA) {
     return process.env.APP_GIT_SHA;
   }
 
+  if (cachedGitSha !== null) {
+    return cachedGitSha;
+  }
+
   try {
-    return execSync("git rev-parse --short HEAD", {
+    cachedGitSha = execSync("git rev-parse --short HEAD", {
       cwd: process.cwd(),
       stdio: ["ignore", "pipe", "ignore"],
     })
       .toString()
       .trim();
   } catch {
-    return "dev";
+    cachedGitSha = "dev";
   }
+
+  return cachedGitSha;
 }
 
 export function getAppMetadata(): AppMetadata {

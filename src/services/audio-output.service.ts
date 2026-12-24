@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 import type {
   AudioOutputMode,
@@ -56,6 +56,54 @@ export class AudioOutputService {
   private cachedSinks: AudioSinkInfo[] = [];
   private cachedDefaultSink: string | null = null;
   private cacheTimestamp = 0;
+  private subscribeProcess: ChildProcess | null = null;
+  private subscribeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor() {
+    if (this.supported && process.env.NODE_ENV !== "test") {
+      this.startEventWatcher();
+    }
+  }
+
+  /**
+   * 使用單一長連線 `pactl subscribe` 事件驅動監聽 sink/server 變更，
+   * 閒置時零子程序輪詢，有裝置熱插拔或切換時立即推播給所有 WebUI。
+   */
+  private startEventWatcher(): void {
+    if (this.subscribeProcess) {
+      return;
+    }
+
+    try {
+      const child = spawn("pactl", ["subscribe"], {
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      this.subscribeProcess = child;
+
+      child.stdout?.on("data", (chunk: Buffer) => {
+        const text = chunk.toString();
+        if (!/(on sink\b|on server\b)/i.test(text)) {
+          return;
+        }
+        if (this.subscribeDebounceTimer) {
+          clearTimeout(this.subscribeDebounceTimer);
+        }
+        this.subscribeDebounceTimer = setTimeout(() => {
+          this.subscribeDebounceTimer = null;
+          void this.getStatus({ refresh: true }).catch(() => {});
+        }, 250);
+      });
+
+      child.on("error", () => {
+        this.subscribeProcess = null;
+      });
+      child.on("exit", () => {
+        this.subscribeProcess = null;
+      });
+    } catch {
+      this.subscribeProcess = null;
+    }
+  }
 
   onChange(listener: (status: AudioOutputStatus) => void): void {
     this.changeListeners.push(listener);

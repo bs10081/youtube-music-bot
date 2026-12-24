@@ -1,9 +1,11 @@
 import type {
+  AudioTelemetry,
   QueueOrigin,
   Track,
   PlaybackState,
   PlaybackProgress,
   PlaybackSettings,
+  StreamUrlResult,
 } from "../types/index.ts";
 import { getPlayerService } from "./player.service.ts";
 import { getMusicService } from "./music.service.ts";
@@ -55,6 +57,9 @@ class QueueService {
   private radioFillPromise: Promise<void> | null = null;
   private preloadPromise: Promise<boolean> | null = null;
   private preloadTrackId: string | null = null;
+  private currentStreamMeta: StreamUrlResult | null = null;
+  private preloadedStreamMeta = new Map<string, StreamUrlResult>();
+  private currentAudioSource: AudioTelemetry["source"] | null = null;
   private crossfadeStartedForTrackId: string | null = null;
   private crossfadeTransitionPromise: Promise<void> | null = null;
   private lastEofTimestamp = 0; // 記錄 EOF 時間，用於抑制假 pause 事件
@@ -518,7 +523,11 @@ class QueueService {
     const player = getPlayerService();
 
     if (outgoingTrack) {
-      this.lastPlayedTrack = outgoingTrack;
+      this.currentStreamMeta =
+      this.preloadedStreamMeta.get(nextTrack.videoId) ?? null;
+    this.preloadedStreamMeta.delete(nextTrack.videoId);
+    this.currentAudioSource = this.currentStreamMeta?.source ?? "yt-dlp";
+    this.lastPlayedTrack = outgoingTrack;
       this.rememberRecentlyPlayed(outgoingTrack.videoId);
     }
 
@@ -543,7 +552,13 @@ class QueueService {
     this.isPaused = false;
 
     if (activatedPreloaded) {
+      this.currentStreamMeta = this.preloadedStreamMeta.get(nextTrack.videoId) ?? null;
+      this.preloadedStreamMeta.delete(nextTrack.videoId);
+      this.currentAudioSource = this.currentStreamMeta?.source ?? "yt-dlp";
       this.syncCurrentDurationFromPlayer();
+    } else {
+      this.currentStreamMeta = null;
+      this.currentAudioSource = null;
     }
 
     log.info("Playing next track", { title: nextTrack.title });
@@ -573,17 +588,22 @@ class QueueService {
       log.info("Direct stream URL obtained", {
         source: streamResult.source,
         bitrate: streamResult.bitrate,
+        loudnessLkfs: streamResult.loudnessLkfs ?? null,
+        cached: streamResult.cached ?? false,
         urlLength: streamResult.url.length,
       });
+      this.currentStreamMeta = streamResult;
+      this.currentAudioSource = streamResult.source;
       await player.playUrl(streamResult.url, {
         trackId: nextTrack.videoId,
+        loudnessLkfs: streamResult.loudnessLkfs,
       });
       const didSyncDuration = this.syncCurrentDurationFromPlayer();
       log.info("Playback started successfully via direct stream URL", {
         source: streamResult.source,
       });
+      this.broadcastState();
       if (didSyncDuration) {
-        this.broadcastState();
         this.broadcastProgress({ force: true });
       }
       this.broadcastTrackReady(nextTrack);
@@ -598,11 +618,13 @@ class QueueService {
       });
 
       try {
+        this.currentStreamMeta = null;
+        this.currentAudioSource = "mpv-fallback";
         await player.play(nextTrack.videoId);
         const didSyncDuration = this.syncCurrentDurationFromPlayer();
         log.info("Fallback playback started successfully via YouTube URL");
+        this.broadcastState();
         if (didSyncDuration) {
-          this.broadcastState();
           this.broadcastProgress({ force: true });
         }
         this.broadcastTrackReady(nextTrack);
@@ -798,20 +820,42 @@ class QueueService {
     return [...this.queue];
   }
 
+  private buildAudioTelemetry(): AudioTelemetry | null {
+    if (!this.currentTrack || !this.currentAudioSource) {
+      return null;
+    }
+
+    const normMeta = getPlayerService().getActiveNormalizationMeta();
+    return {
+      source: this.currentAudioSource,
+      codec: this.currentStreamMeta?.codec,
+      bitrate: this.currentStreamMeta?.bitrate,
+      loudnessLkfs: normMeta.loudnessLkfs ?? this.currentStreamMeta?.loudnessLkfs ?? null,
+      appliedGainDb: normMeta.appliedGainDb,
+      normalizationMode: normMeta.normalizationMode,
+      cached: this.currentStreamMeta?.cached,
+      warmDeck: normMeta.warmDeck,
+    };
+  }
+
   /**
    * 取得目前播放狀態
    */
   getState(): PlaybackState {
+    const player = getPlayerService();
     return {
       isPlaying: this.getIsPlaying(),
       currentTrack: this.currentTrack,
       position: this.currentPosition,
       duration: this.currentDuration,
-      volume: getPlayerService().getVolume(),
+      volume: player.getVolume(),
       queue: [...this.queue],
       radioEnabled: this.radioEnabled,
       lastPlayedTrack: this.lastPlayedTrack,
       playbackSettings: { ...this.playbackSettings },
+      syncedAt: Date.now(),
+      preloadedTrackId: player.getPreloadedTrackId(),
+      audioTelemetry: this.buildAudioTelemetry(),
     };
   }
 
@@ -821,6 +865,7 @@ class QueueService {
       position: this.currentPosition,
       duration: this.currentDuration,
       isPlaying: this.getIsPlaying(),
+      syncedAt: Date.now(),
     };
   }
 
@@ -1036,7 +1081,9 @@ class QueueService {
           return false;
         }
 
-        const ready = await player.preloadUrl(nextTrack.videoId, streamResult.url);
+        const ready = await player.preloadUrl(nextTrack.videoId, streamResult.url, {
+          loudnessLkfs: streamResult.loudnessLkfs,
+        });
         if (
           !ready ||
           requestId !== this.preloadRequestId ||
@@ -1046,10 +1093,13 @@ class QueueService {
           return false;
         }
 
+        this.preloadedStreamMeta.set(nextTrack.videoId, streamResult);
         this.preloadTrackId = nextTrack.videoId;
+        this.broadcastState();
         log.info("Next track preloaded", {
           videoId: nextTrack.videoId,
           source: streamResult.source,
+          loudnessLkfs: streamResult.loudnessLkfs ?? null,
         });
         return true;
       } catch (error) {
@@ -1159,6 +1209,10 @@ class QueueService {
       return;
     }
 
+    this.currentStreamMeta =
+      this.preloadedStreamMeta.get(nextTrack.videoId) ?? null;
+    this.preloadedStreamMeta.delete(nextTrack.videoId);
+    this.currentAudioSource = this.currentStreamMeta?.source ?? "yt-dlp";
     this.lastPlayedTrack = outgoingTrack;
     this.rememberRecentlyPlayed(outgoingTrack.videoId);
     this.queue.shift();
@@ -1198,6 +1252,9 @@ class QueueService {
     this.radioFillPromise = null;
     this.preloadPromise = null;
     this.preloadTrackId = null;
+    this.currentStreamMeta = null;
+    this.preloadedStreamMeta.clear();
+    this.currentAudioSource = null;
     this.crossfadeStartedForTrackId = null;
     this.crossfadeTransitionPromise = null;
     this.lastEofTimestamp = 0;

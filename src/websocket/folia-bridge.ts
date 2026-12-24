@@ -105,7 +105,9 @@ export function buildFoliaLyric(
   track: Track,
   lines: LyricLine[],
 ): FoliaLyricData {
-  const lrc = serializeLrc(lines);
+  // Folia 僅支援帶時間軸 LRC，略過無時間軸純文字歌詞（time < 0）
+  const syncedLines = lines.filter((line) => line.time >= 0);
+  const lrc = serializeLrc(syncedLines);
   return {
     source: "lrclib",
     title: track.title,

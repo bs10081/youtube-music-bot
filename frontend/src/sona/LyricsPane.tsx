@@ -99,10 +99,35 @@ export function LyricsPane({ cinema = false }: { cinema?: boolean }) {
     );
   }
 
+  const isStaticLyrics = lyrics.length > 0 && lyrics.every((l) => l.time < 0);
+
+  if (isStaticLyrics) {
+    return (
+      <div className="sona-lyrics-mask">
+        <div className="sona-lyrics-scroll py-8">
+          <div className="mb-5 flex items-center gap-2 px-3">
+            <span className="sona-chip">STATIC LYRICS</span>
+            <span className="sona-eyebrow">無時間軸純文字歌詞</span>
+          </div>
+          <div className="flex flex-col gap-2 px-3 pb-16">
+            {lyrics.map((line, index) => (
+              <p
+                key={`static-${index}`}
+                className="m-0 font-[var(--font-display)] text-[clamp(1.05rem,1.35vw,1.28rem)] font-medium leading-[1.7] tracking-tight text-[var(--ink-2)]"
+              >
+                {line.text}
+              </p>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const spacer = Math.max(72, Math.round(viewportHeight * 0.26));
 
   return (
-    <div className="sona-lyrics-mask">
+    <div className={`sona-lyrics-mask ${cinema ? "is-cinema" : ""}`}>
       <div
         ref={containerRef}
         className="sona-lyrics-scroll"
@@ -144,9 +169,6 @@ export function LyricsPane({ cinema = false }: { cinema?: boolean }) {
                 style={{
                   opacity,
                   transform: `scale(${isActive ? 1.012 : 0.99})`,
-                  ...(cinema && isActive
-                    ? { fontSize: "clamp(2rem, 3.3vw, 3.1rem)" }
-                    : {}),
                 }}
               >
                 <span className="sona-lyric-ts">{formatTime(line.time)}</span>

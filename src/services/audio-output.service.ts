@@ -18,6 +18,7 @@ const EXCLUDED_SINK_PATTERN = /(microphone|\bmic\b)/i;
 const SINK_CACHE_TTL_MS = 1500;
 
 const PACTL_TIMEOUT_MS = 5000;
+const PULSE_UNAVAILABLE_COOLDOWN_MS = 5 * 60 * 1000;
 
 interface PactlSink {
   index: number;
@@ -56,6 +57,7 @@ export class AudioOutputService {
   private cachedSinks: AudioSinkInfo[] = [];
   private cachedDefaultSink: string | null = null;
   private cacheTimestamp = 0;
+  private pulseUnavailableUntil = 0;
   private subscribeProcess: ChildProcess | null = null;
   private subscribeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -122,6 +124,10 @@ export class AudioOutputService {
   }
 
   private async pactl(args: string[]): Promise<string> {
+    if (Date.now() < this.pulseUnavailableUntil) {
+      throw new AudioOutputError("PulseAudio unavailable (ALSA-only host)", "NOT_SUPPORTED");
+    }
+
     try {
       const { stdout } = await execFileAsync("pactl", args, {
         timeout: PACTL_TIMEOUT_MS,
@@ -129,6 +135,15 @@ export class AudioOutputService {
       return stdout;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (
+        /connection refused|pa_context_connect|no such file or directory|enoent/i.test(
+          message,
+        )
+      ) {
+        this.pulseUnavailableUntil = Date.now() + PULSE_UNAVAILABLE_COOLDOWN_MS;
+        log.info("PulseAudio daemon not present; caching ALSA-only mode for 5m");
+        throw new AudioOutputError("PulseAudio unavailable (ALSA-only host)", "NOT_SUPPORTED");
+      }
       log.error("pactl command failed", { args, error: message });
       throw new AudioOutputError(`pactl ${args[0]} failed: ${message}`, "PACTL_FAILED");
     }
@@ -164,8 +179,14 @@ export class AudioOutputService {
    * 切了系統輸出),會廣播 audio_output 讓所有 WebUI 即時同步。
    */
   async getStatus(options?: { refresh?: boolean }): Promise<AudioOutputStatus> {
-    if (!this.supported) {
-      return this.buildStatus();
+    if (!this.supported || Date.now() < this.pulseUnavailableUntil) {
+      return {
+        supported: false,
+        platform: process.platform,
+        mode: this.mode,
+        defaultSink: null,
+        sinks: [],
+      };
     }
 
     const now = Date.now();
@@ -176,7 +197,23 @@ export class AudioOutputService {
       const previousDefault = this.cachedDefaultSink;
       const previousNames = this.cachedSinks.map((s) => s.name).join("\n");
 
-      const { sinks, defaultSink } = await this.fetchSinks();
+      let fetched: { sinks: AudioSinkInfo[]; defaultSink: string | null };
+      try {
+        fetched = await this.fetchSinks();
+      } catch (error) {
+        if (error instanceof AudioOutputError && error.code === "NOT_SUPPORTED") {
+          return {
+            supported: false,
+            platform: process.platform,
+            mode: this.mode,
+            defaultSink: null,
+            sinks: [],
+          };
+        }
+        throw error;
+      }
+
+      const { sinks, defaultSink } = fetched;
       this.cachedSinks = sinks;
       this.cachedDefaultSink = defaultSink;
       const hadSnapshot = this.cacheTimestamp !== 0;

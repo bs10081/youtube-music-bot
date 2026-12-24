@@ -737,6 +737,79 @@
   text-overflow: ellipsis;
 }
 
+/* YouTube 1:1 Art Track (Pillarbox Auto-Cropped) + Translucent VIDEO EDITION 1:1 Archival Chrome */
+.sona-sleeve-front.is-video-square {
+  border-color: color-mix(in oklch, var(--accent) 34%, var(--hairline-strong));
+}
+
+.sona-video-square-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.sona-video-square-wrap > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+}
+
+.sona-video-square-chrome {
+  position: absolute;
+  inset: 0;
+  padding: 10px 11px 11px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: linear-gradient(
+    180deg,
+    rgba(9, 9, 11, 0.56) 0%,
+    rgba(9, 9, 11, 0) 26%,
+    rgba(9, 9, 11, 0) 64%,
+    rgba(9, 9, 11, 0.74) 100%
+  );
+  pointer-events: none;
+  text-align: left;
+}
+
+.sona-video-jacket-tag.is-on-art {
+  color: rgba(245, 243, 238, 0.92);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+
+.sona-video-square-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5px;
+  min-width: 0;
+}
+
+.sona-video-square-title {
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #f5f3ee;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sona-video-square-artist {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(245, 243, 238, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .sona-sleeve-badge {
   position: absolute;
   bottom: 10px;
@@ -1634,10 +1707,10 @@
   inset: 0;
   z-index: 100;
   display: grid;
-  grid-template-columns: minmax(300px, 0.88fr) minmax(420px, 1.12fr);
-  gap: clamp(40px, 6vw, 96px);
+  grid-template-columns: minmax(340px, 0.94fr) minmax(420px, 1.06fr);
+  gap: clamp(40px, 5.5vw, 160px);
   align-items: center;
-  padding: clamp(32px, 5vw, 76px);
+  padding: clamp(32px, 4.5vw, 140px);
   background: var(--deck-bg);
   overflow: hidden;
   animation: sona-cinema-backdrop-in 280ms var(--ease-expo) both;
@@ -1651,7 +1724,86 @@
 }
 
 .sona-cinema-stage-left {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(24px, 3.2dvh, 64px);
+  min-width: 0;
   animation: sona-cinema-rise 520ms var(--ease-expo) both;
+}
+
+.sona-cinema-vinyl-slot {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+/* Aspect-adaptive Cinema Vinyl (16:10 Laptop → 1080p → 2K → native 4K 3840×2160):
+   - MacBook Air 16:10 (1440×900): ~382px
+   - Windows 16:9 (1920×1080): ~490px
+   - 2K 16:9 (2560×1440): ~653px
+   - 4K 16:9 (3840×2160): ~920px */
+.sona-cinema-vinyl {
+  width: clamp(250px, min(44dvh, 26.5vw), 880px);
+}
+
+@media (min-aspect-ratio: 16/9) and (min-width: 1200px) {
+  .sona-cinema-vinyl {
+    width: clamp(300px, min(46dvh, 25.5vw), 920px);
+  }
+}
+
+.sona-cinema-monograph {
+  width: min(100%, clamp(340px, 34vw, 920px));
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 0.9dvh, 18px);
+  text-align: center;
+}
+
+@media (min-width: 960px) {
+  .sona-cinema-monograph {
+    text-align: left;
+    padding-left: clamp(4px, 1.8vw, 48px);
+  }
+}
+
+.sona-cinema-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.6rem, 2.4vw, 4.6rem);
+  font-weight: 750;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sona-cinema-artist {
+  margin: 0;
+  font-size: clamp(1rem, 1.25vw, 2.2rem);
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sona-cinema .sona-lyric-row {
+  font-size: clamp(1.15rem, 1.48vw, 2.35rem);
+  padding: clamp(12px, 1.1dvh, 22px) clamp(12px, 1vw, 24px);
+}
+
+.sona-cinema .sona-lyric-row.is-active {
+  font-size: clamp(2rem, 3.15vw, 5rem);
+}
+
+.sona-cinema .sona-lyric-ts {
+  width: clamp(40px, 3vw, 72px);
+  font-size: clamp(10px, 0.72vw, 18px);
 }
 
 .sona-cinema-stage-right {

@@ -30,6 +30,7 @@ import {
   resolveStreamCacheExpiresAt,
 } from "../utils/ytdlp.ts";
 import { __resetAppCacheStoreForTests, getAppCacheStore } from "./app-db.ts";
+import { fetchMultiSourceLyrics } from "./lyrics.service.ts";
 import {
   parseYouTubeUrl,
   type ParsedYouTubeUrl,
@@ -962,26 +963,6 @@ function dedupeSearchResults(results: SearchResult[]): SearchResult[] {
   return deduped;
 }
 
-// 解析 LRC 格式歌詞
-function parseLrc(lrc: string): LyricLine[] {
-  const lines: LyricLine[] = [];
-  const lineRegex = /\[(\d{2}):(\d{2})\.(\d{2,3})\](.*)/;
-
-  for (const rawLine of lrc.split("\n")) {
-    const match = lineRegex.exec(rawLine.trim());
-    if (match) {
-      const minutes = parseInt(match[1]!, 10);
-      const seconds = parseInt(match[2]!, 10);
-      const centiseconds = parseInt(match[3]!.padEnd(3, "0"), 10);
-      const time = minutes * 60 + seconds + centiseconds / 1000;
-      const text = match[4]!.trim();
-      lines.push({ time, text });
-    }
-  }
-
-  return lines.sort((a, b) => a.time - b.time);
-}
-
 const SEARCH_CACHE_MAX_ENTRIES = 200;
 const SEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
 const LYRICS_CACHE_MAX_ENTRIES = 400;
@@ -1529,7 +1510,7 @@ class MusicService {
     artistName: string,
     duration?: number,
   ): Promise<LyricLine[]> {
-    const cacheKey = `${trackName.trim().toLowerCase()}::${artistName.trim().toLowerCase()}`;
+    const cacheKey = `v2:${trackName.trim().toLowerCase()}::${artistName.trim().toLowerCase()}`;
     const now = Date.now();
 
     const memoryHit = this.lyricsCache.get(cacheKey);
@@ -1562,40 +1543,12 @@ class MusicService {
 
     const request = (async (): Promise<LyricLine[]> => {
       try {
-        const params = new URLSearchParams({
-          track_name: trackName,
-          artist_name: artistName,
-          ...(duration ? { duration: String(Math.round(duration)) } : {}),
-        });
-
-        const response = await fetch(
-          `https://lrclib.net/api/get?${params.toString()}`,
-          { signal: AbortSignal.timeout(8000) },
+        const result = await fetchMultiSourceLyrics(
+          trackName,
+          artistName,
+          duration,
         );
-
-        if (!response.ok) {
-          if (response.status === 404) {
-            log.debug("No lyrics found", { trackName, artistName });
-            const expiresAt = Date.now() + LYRICS_NOT_FOUND_TTL_MS;
-            setBoundedMap(
-              this.lyricsCache,
-              cacheKey,
-              { lines: [], expiresAt },
-              LYRICS_CACHE_MAX_ENTRIES,
-            );
-            getAppCacheStore().set("lyrics", cacheKey, [], { expiresAt });
-            return [];
-          }
-          // 5xx / 429 為暫時錯誤，絕不寫入負快取以免永久喪失歌詞
-          throw new Error(`LRCLIB API error: ${response.status}`);
-        }
-
-        const data = (await response.json()) as {
-          syncedLyrics?: string;
-          plainLyrics?: string;
-        };
-
-        const lyrics = data.syncedLyrics ? parseLrc(data.syncedLyrics) : [];
+        const lyrics = result.lines;
         const expiresAt =
           Date.now() +
           (lyrics.length > 0 ? LYRICS_FOUND_TTL_MS : LYRICS_NOT_FOUND_TTL_MS);
@@ -1607,9 +1560,14 @@ class MusicService {
           LYRICS_CACHE_MAX_ENTRIES,
         );
         getAppCacheStore().set("lyrics", cacheKey, lyrics, { expiresAt });
-        log.info("Lyrics loaded", { trackName, syncedLines: lyrics.length });
+        log.info("Lyrics loaded", {
+          trackName,
+          provider: result.provider,
+          lines: lyrics.length,
+        });
         return lyrics;
       } catch (error) {
+        // 5xx / 429 為暫時錯誤，絕不寫入負快取以免永久喪失歌詞
         log.error("Failed to fetch lyrics", {
           error: error instanceof Error ? error.message : String(error),
           trackName,

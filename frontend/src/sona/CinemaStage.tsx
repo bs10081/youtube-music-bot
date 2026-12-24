@@ -87,14 +87,16 @@ export function CinemaStage({
         </div>
       ) : (
         <>
-          <div className="sona-cinema-stage-left flex flex-col items-center gap-8 md:items-start">
-            <VinylSleeve
-              track={track}
-              isPlaying={isPlaying}
-              sizeStyle={{ width: "clamp(240px, 42vh, 380px)" }}
-            />
+          <div className="sona-cinema-stage-left">
+            <div className="sona-cinema-vinyl-slot">
+              <VinylSleeve
+                track={track}
+                isPlaying={isPlaying}
+                className="sona-cinema-vinyl"
+              />
+            </div>
 
-            <div className="max-w-md space-y-2 text-center md:text-left">
+            <div className="sona-cinema-monograph">
               <div className="flex items-center justify-center gap-2 md:justify-start">
                 <span className={`sona-led ${isPlaying ? "is-playing" : "is-live"}`} />
                 <span className="sona-eyebrow">
@@ -102,10 +104,10 @@ export function CinemaStage({
                   <span ref={timeRef}>0:00 / {formatTime(duration)}</span>
                 </span>
               </div>
-              <h1 className="m-0 font-[var(--font-display)] text-2xl font-bold tracking-tight text-[var(--ink)] md:text-4xl">
+              <h1 className="sona-cinema-title">
                 {track.title}
               </h1>
-              <p className="m-0 text-base text-[var(--ink-2)] md:text-lg">
+              <p className="sona-cinema-artist">
                 {track.artist}
               </p>
             </div>

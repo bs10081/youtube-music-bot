@@ -54,9 +54,25 @@ const MAX_TRACK_VOLUME_MULTIPLIER = 1;
 const TARGET_LOUDNESS_LUFS = -14;
 const MIN_STATIC_GAIN_DB = -16;
 const MAX_STATIC_GAIN_DB = 6;
-// 備援濾鏡：當影片無 YouTube 預計算 LUFS 元資料時退回 EBU R128 單趟正規化
+// 備援濾鏡：當影片無 YouTube 預計算 LUFS 元資料時退回跨曲正規化；
+// 在低功耗 ARM Linux（如樹莓派 3B）改用原生 48kHz dynaudnorm，避免 loudnorm 192kHz 升頻吃滿 CPU
 const VOLUME_NORMALIZATION_FILTER =
   "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000";
+const ARM_LIGHTWEIGHT_NORMALIZATION_FILTER =
+  "dynaudnorm=f=250:g=15:p=0.92:m=4,alimiter=limit=0.95";
+
+function isLowPowerArmLinux(): boolean {
+  if (process.env.USE_LEGACY_LOUDNORM === "1") {
+    return false;
+  }
+  if (process.env.LOW_POWER_DSP === "1") {
+    return true;
+  }
+  return (
+    process.platform === "linux" &&
+    (process.arch === "arm64" || process.arch === "arm")
+  );
+}
 
 export function computeStaticLoudnessGainDb(
   loudnessLkfs: number | null | undefined,
@@ -89,7 +105,11 @@ export function buildNormalizationAudioFilter(
   }
 
   return {
-    filter: `lavfi=[${VOLUME_NORMALIZATION_FILTER}]`,
+    filter: `lavfi=[${
+      isLowPowerArmLinux()
+        ? ARM_LIGHTWEIGHT_NORMALIZATION_FILTER
+        : VOLUME_NORMALIZATION_FILTER
+    }]`,
     mode: "loudnorm",
     gainDb: null,
   };
@@ -98,7 +118,7 @@ export function buildNormalizationAudioFilter(
 class PlayerService {
   private static instance: PlayerService;
   private readonly playbackConfirmationTimeoutMs = 30_000;
-  private readonly preloadConfirmationTimeoutMs = 12000;
+  private readonly preloadConfirmationTimeoutMs = 22_000;
   private readonly maxIpcRetries = 60;
   private activeSession: PlayerSession | null = null;
   private standbySession: PlayerSession | null = null;

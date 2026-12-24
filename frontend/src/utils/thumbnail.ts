@@ -157,7 +157,7 @@ export function getOptimizedThumbnail(
 
     if (suffixPattern.test(url)) {
       if (quality === ThumbnailQuality.MAXRES) {
-        return url.replace(suffixPattern, "=s720-c-k-c0x00ffffff-no-rj");
+        return url.replace(suffixPattern, "=s1080-c-k-c0x00ffffff-no-rj");
       }
 
       if (quality === ThumbnailQuality.STANDARD) {

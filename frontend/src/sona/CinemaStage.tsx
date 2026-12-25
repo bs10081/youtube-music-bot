@@ -84,7 +84,7 @@ export function CinemaStage({
         <div className="col-span-full sona-empty">
           <Disc3 size={56} strokeWidth={1.1} />
           <h3>SONA EXHIBITION STAGE</h3>
-          <p>等待任一裝置點播音樂，唱片與空間歌詞將自動點亮。</p>
+          <p>靜候任一處落下一首曲子，唱片與詞句將隨之點亮。</p>
         </div>
       ) : (
         <>

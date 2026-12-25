@@ -436,7 +436,7 @@ function SonaConsole() {
               className="sona-omnibar-input"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜尋歌曲、歌手，或貼上 YouTube / 專輯 / 歌單連結直接點歌…"
+              placeholder="搜尋歌名、歌手，或貼上音樂與歌單連結…"
               aria-label="全域搜尋與點歌輸入列"
             />
             {isUrl && <span className="sona-chip is-hot">URL</span>}
@@ -603,7 +603,7 @@ function SonaConsole() {
               className="sona-omnibar-input"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜尋或貼上 YouTube 連結…"
+              placeholder="搜尋曲目或貼上音樂連結…"
             />
             <button
               type="button"

@@ -285,8 +285,8 @@ export function LiveDeck({
           <div className="sona-deck-title-row">
             <h1 className="sona-deck-title" title={track?.title}>
               {isLoadingTrack
-                ? loadingMessage || "正在載入串流…"
-                : track?.title || "等待點播第一張唱片"}
+                ? loadingMessage || "正在輕放唱針…"
+                : track?.title || "靜候第一張唱片入盤"}
             </h1>
 
             {track && (
@@ -360,28 +360,32 @@ export function LiveDeck({
               </>
             ) : (
               <span className="text-[var(--ink-3)]">
-                在右側 Omnibar 搜尋歌曲、貼上 YouTube 連結，或從唱片架點選播放。
+                在右側搜尋曲目、貼上音樂連結，或從唱片架挑一張心儀的專輯開始。
               </span>
             )}
           </div>
 
-          {/* Hardware Audio Telemetry */}
+          {/* Hardware Audio Telemetry (ordered by signal hierarchy: Live → Acoustic → Technical) */}
           <div className="sona-telemetry-row" aria-label="硬體音訊遙測">
             <span className={`sona-chip ${isPlaying ? "is-hot" : ""}`}>
               {isPlaying ? "33⅓ RPM" : "IDLE"}
             </span>
+            {webAudioListener?.streamAvailable && (
+              <span className="sona-chip is-hot">
+                {webAudioListener.mode === "both" ? "SYNC LIVE" : "WEB LIVE"}
+                {webAudioListener.listenerCount > 0
+                  ? ` · ${webAudioListener.listenerCount}`
+                  : ""}
+              </span>
+            )}
             {typeof telemetry?.bpm === "number" && telemetry.bpm > 0 && (
               <span
                 className="sona-chip is-accent"
-                title="歌曲偵測節奏（Beats Per Minute，本地音訊分析並永久快取）"
+                title="樂曲節拍速度（每分鐘拍數）"
               >
                 {Math.round(telemetry.bpm)} BPM
               </span>
             )}
-            <span className="sona-chip">
-              {telemetry?.codec ?? "OPUS"}
-              {telemetry?.bitrate ? ` ${Math.round(telemetry.bitrate / 1000)}K` : ""}
-            </span>
             {(telemetry?.normalizationMode === "native-lufs" ||
               telemetry?.normalizationMode === "lufs-static") &&
             typeof telemetry.appliedGainDb === "number" ? (
@@ -393,6 +397,10 @@ export function LiveDeck({
             ) : telemetry?.normalizationMode === "loudnorm" ? (
               <span className="sona-chip">EBU R128</span>
             ) : null}
+            <span className="sona-chip">
+              {telemetry?.codec ?? "OPUS"}
+              {telemetry?.bitrate ? ` ${Math.round(telemetry.bitrate / 1000)}K` : ""}
+            </span>
             {telemetry?.source && (
               <span className="sona-chip">
                 {telemetry.source === "youtubei" ? "L1 DIRECT" : "L2 YT-DLP"}
@@ -400,14 +408,6 @@ export function LiveDeck({
             )}
             {telemetry?.warmDeck && (
               <span className="sona-chip is-accent">WARM DECK</span>
-            )}
-            {webAudioListener?.streamAvailable && (
-              <span className="sona-chip is-hot">
-                {webAudioListener.mode === "both" ? "SYNC LIVE" : "WEB LIVE"}
-                {webAudioListener.listenerCount > 0
-                  ? ` · ${webAudioListener.listenerCount}`
-                  : ""}
-              </span>
             )}
           </div>
         </div>
@@ -543,7 +543,7 @@ export function LiveDeck({
             </span>
           ) : (
             <span className="text-xs text-[var(--ink-3)]">
-              佇列目前為空{radioEnabled ? "（電台自動補歌中）" : ""}
+              {radioEnabled ? "電台將為你延續下一曲" : "待播清單目前留白"}
             </span>
           )}
         </div>

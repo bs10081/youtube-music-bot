@@ -227,9 +227,9 @@ export function AcousticRackDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <div className="res-dialog-header">
-          <DialogTitle>SONA 聲學機架與外觀</DialogTitle>
+          <DialogTitle>聆聽室設定</DialogTitle>
           <DialogDescription>
-            響度正規化、無縫混音、主機音訊輸出與介面材質
+            音色平衡、換曲銜接、發聲方式與空間外觀
           </DialogDescription>
           <DialogClose />
         </div>
@@ -238,9 +238,9 @@ export function AcousticRackDialog({
           {/* Appearance Theme */}
           <div className="flex flex-col gap-3 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <div className="min-w-0">
-              <strong className="block text-[13px] font-semibold">機身外觀塗裝</strong>
+              <strong className="block text-[13px] font-semibold">空間色調</strong>
               <small className="text-[11.5px] text-[var(--ink-3)]">
-                Carbon Atelier 黑曜石 / Alabaster 溫潤石膏
+                夜幕碳黑（Carbon）與溫潤石膏（Alabaster）
               </small>
             </div>
             <div className="grid w-full shrink-0 grid-cols-2 rounded-[5px] border border-[var(--hairline-strong)] bg-[var(--recessed-bg)] p-0.5 sm:inline-flex sm:w-auto">
@@ -271,7 +271,7 @@ export function AcousticRackDialog({
             <div className="min-w-0">
               <strong className="block text-[13px] font-semibold">唱片壓製材質</strong>
               <small className="text-[11.5px] text-[var(--ink-3)]">
-                依專輯色相動態壓製煙燻大理石彩膠 / 經典 180g 黑膠
+                隨專輯色調染製的煙燻彩膠，或經典 180g 黑膠
               </small>
             </div>
             <div className="grid w-full shrink-0 grid-cols-2 rounded-[5px] border border-[var(--hairline-strong)] bg-[var(--recessed-bg)] p-0.5 sm:inline-flex sm:w-auto">
@@ -300,9 +300,9 @@ export function AcousticRackDialog({
           {/* Solid Material Toggle */}
           <label className="flex cursor-pointer items-center justify-between gap-4 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
             <div>
-              <strong className="block text-[13px] font-semibold">純粹靜態模式</strong>
+              <strong className="block text-[13px] font-semibold">極簡靜態介面</strong>
               <small className="text-[11.5px] text-[var(--ink-3)]">
-                關閉專輯光暈與微粒材質，極致省電
+                收起背景光暈與細紋，回歸純粹紙面質感
               </small>
             </div>
             <input
@@ -318,10 +318,10 @@ export function AcousticRackDialog({
             <label className="flex cursor-pointer items-center justify-between gap-4 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
               <div>
                 <strong className="block text-[13px] font-semibold">
-                  跨曲響度正規化（-14 LUFS）
+                  音量平衡
                 </strong>
                 <small className="text-[11.5px] text-[var(--ink-3)]">
-                  優先套用 YouTube 原生 LUFS 靜態增益（省 43× CPU）
+                  自動柔和拉齊每張唱片的音量落差，聆聽更從容
                 </small>
               </div>
               <input
@@ -344,10 +344,10 @@ export function AcousticRackDialog({
               <label className="flex cursor-pointer items-center justify-between gap-4">
                 <div>
                   <strong className="block text-[13px] font-semibold">
-                    無縫淡入淡出（Crossfade）
+                    曲目銜接淡化
                   </strong>
                   <small className="text-[11.5px] text-[var(--ink-3)]">
-                    雙常駐溫熱 Deck 等功率平滑換歌
+                    前曲漸隱、新曲輕起，讓樂聲自然流轉不斷層
                   </small>
                 </div>
                 <input
@@ -395,10 +395,10 @@ export function AcousticRackDialog({
                   </strong>
                   <small className="text-[11.5px] text-[var(--ink-3)]">
                     {webAudio.mode === "host"
-                      ? "僅從主機實體音響出聲（關閉網頁同步收聽）"
+                      ? "僅由聆聽室實體音響發聲"
                       : webAudio.mode === "web"
-                        ? "主機靜音，僅由瀏覽器 / iPhone 零轉碼直連同步收聽"
-                        : "主機原生音響與瀏覽器 / iPhone 毫秒級時鐘對齊同步收聽"}
+                        ? "實體音響靜音，僅於隨身裝置同步聆聽"
+                        : "實體音響與隨身裝置同聲共響"}
                   </small>
                 </div>
                 {webAudio.mode !== "host" && (
@@ -476,12 +476,12 @@ export function AcousticRackDialog({
             <label className="flex cursor-pointer items-center justify-between gap-4 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
               <div>
                 <strong className="block text-[13px] font-semibold">
-                  Folia 外部歌詞橋接（選配）
+                  外接桌面歌詞顯示（Folia）
                 </strong>
                 <small className="mono text-[10.5px] text-[var(--ink-3)]">
                   {folia.enabled
                     ? `${folia.wsUrl} · ${folia.clients} clients`
-                    : "內建 /stage 已免裝外掛；僅供外部 Folia 桌機版連線"}
+                    : "內建舞台模式已含全螢幕詞頁；僅於外接 Folia 時開啟"}
                 </small>
               </div>
               <input
@@ -545,10 +545,10 @@ export function AcousticRackDialog({
                   <div className="flex items-center justify-between gap-2 rounded-[5px] border border-[var(--hairline)] bg-[var(--recessed-bg)] px-2.5 py-2">
                     <div className="min-w-0">
                       <span className="block text-xs font-semibold">
-                        共同點歌連結 (DJ)
+                        共同點歌連結
                       </span>
                       <small className="text-[10.5px] text-[var(--ink-3)]">
-                        可點歌、排程與收聽
+                        可一起點歌、排歌與同步收聽
                       </small>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
@@ -586,10 +586,10 @@ export function AcousticRackDialog({
                   <div className="flex items-center justify-between gap-2 rounded-[5px] border border-[var(--hairline)] bg-[var(--recessed-bg)] px-2.5 py-2">
                     <div className="min-w-0">
                       <span className="block text-xs font-semibold">
-                        純收聽連結 (Listen)
+                        靜聽邀請連結
                       </span>
                       <small className="text-[10.5px] text-[var(--ink-3)]">
-                        同步收聽與看歌詞（唯讀）
+                        靜靜同步聆聽與欣賞歌詞
                       </small>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
@@ -757,17 +757,17 @@ export function AcousticRackDialog({
               <div className="min-w-0">
                 <strong className="block text-[13px] font-semibold">
                   {authSession.role === "admin"
-                    ? "目前身分：房主 (Owner)"
+                    ? "目前身分：房主"
                     : authSession.role === "dj"
-                      ? "目前身分：點歌成員 (DJ)"
-                      : "目前身分：純收聽 (Listener)"}
+                      ? "目前身分：共聽成員"
+                      : "目前身分：靜聽訪客"}
                 </strong>
                 <small className="text-[11.5px] text-[var(--ink-3)]">
                   {authSession.role === "admin"
-                    ? "擁有完整系統與音訊設定權限"
+                    ? "可管理這間聆聽室的聲音、分享與所有設定"
                     : authSession.role === "dj"
-                      ? "可收聽直播、搜尋與共同點歌"
-                      : "唯讀模式，僅可同步收聽與查看歌詞"}
+                      ? "可同步收聽、探索唱片並一起點歌"
+                      : "可與房間同步聆聽並欣賞即時歌詞"}
                 </small>
               </div>
               <button

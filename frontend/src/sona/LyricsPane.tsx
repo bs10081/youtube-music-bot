@@ -105,8 +105,8 @@ export function LyricsPane({ cinema = false }: { cinema?: boolean }) {
     return (
       <div className="sona-empty flex-1">
         <AudioLines size={34} strokeWidth={1.2} />
-        <h3>空間歌詞待機中</h3>
-        <p>點播任意歌曲後，同步時間軸歌詞會即時投影於此，點擊任一句即可跳轉。</p>
+        <h3>歌詞靜候落針</h3>
+        <p>放上一張唱片後，詞句會隨旋律浮現；輕點任一行即可回到那一刻。</p>
       </div>
     );
   }
@@ -115,8 +115,8 @@ export function LyricsPane({ cinema = false }: { cinema?: boolean }) {
     return (
       <div className="sona-empty flex-1">
         <AudioLines size={34} strokeWidth={1.2} />
-        <h3>純粹器樂或無時間軸歌詞</h3>
-        <p>「{currentTrack.title}」目前沒有同步歌詞資料，靜心享受原音演出。</p>
+        <h3>此刻唯有純粹樂音</h3>
+        <p>「{currentTrack.title}」暫無對時歌詞，不妨閉上眼靜聽原音。</p>
       </div>
     );
   }
@@ -129,7 +129,7 @@ export function LyricsPane({ cinema = false }: { cinema?: boolean }) {
         <div className="sona-lyrics-scroll py-8">
           <div className="mb-5 flex items-center gap-2 px-3">
             <span className="sona-chip">STATIC LYRICS</span>
-            <span className="sona-eyebrow">無時間軸純文字歌詞</span>
+            <span className="sona-eyebrow">靜態詞頁</span>
           </div>
           <div className="flex flex-col gap-2 px-3 pb-16">
             {lyrics.map((line, index) => (

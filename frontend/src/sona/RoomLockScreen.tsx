@@ -36,10 +36,10 @@ export function RoomLockScreen({ onUnlock }: RoomLockScreenProps) {
         </div>
 
         <h1 className="mb-1.5 text-xl font-semibold tracking-tight">
-          輸入房間口令進入音樂房
+          輕叩門扉，走進聆聽室
         </h1>
         <p className="mb-6 text-xs leading-relaxed text-[var(--ink-2)]">
-          輸入共享口令即可一起收聽與點歌；若你是房主，請輸入管理員金鑰以開啟完整設定權限。
+          輸入房間口令即可一同收聽與點歌；房主亦可輸入專屬金鑰進入完整管理。
         </p>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3">
@@ -83,7 +83,7 @@ export function RoomLockScreen({ onUnlock }: RoomLockScreenProps) {
             ) : (
               <KeyRound size={15} />
             )}
-            <span>{busy ? "驗證中…" : "進入音樂房"}</span>
+            <span>{busy ? "輕啟門扉中…" : "步入聆聽室"}</span>
           </button>
         </form>
       </div>

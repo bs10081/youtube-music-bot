@@ -589,7 +589,7 @@ export function QueuePane({
             {formatTime(totalDuration)}
           </span>
           <p className="m-0 mt-1 text-xs text-[var(--ink-2)]">
-            拖曳左側握把或長按曲目即可上下重排，第一首會自動於背景溫熱預載。
+            拖曳左側握把或長按曲目即可調整順序，下一首將預先備妥，讓樂聲無縫相接。
           </p>
         </div>
 
@@ -616,8 +616,8 @@ export function QueuePane({
       {queue.length === 0 ? (
         <div className="sona-empty">
           <ListMusic size={34} strokeWidth={1.2} />
-          <h3>待播清單目前為空</h3>
-          <p>在上方 Omnibar 搜尋或貼上 YouTube 連結，或開啟左腔無線電台自動續播。</p>
+          <h3>待播清單此刻留白</h3>
+          <p>在上方搜尋曲目或貼上連結，也可以開啟無限電台，讓旋律自然延續。</p>
           <button
             type="button"
             className="sona-btn-solid mt-2"

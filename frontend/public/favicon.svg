@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#17171c"/>
+      <stop offset="100%" stop-color="#09090b"/>
+    </linearGradient>
+    <radialGradient id="vinyl" cx="38%" cy="35%" r="68%">
+      <stop offset="0%" stop-color="#ff7e3e"/>
+      <stop offset="48%" stop-color="#e84918"/>
+      <stop offset="100%" stop-color="#7c2008"/>
+    </radialGradient>
+    <linearGradient id="sleeve" x1="10" y1="12" x2="38" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#282830"/>
+      <stop offset="100%" stop-color="#141418"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Squircle Chassis (reads cleanly on both light & dark browser tabs) -->
+  <rect x="1.5" y="1.5" width="61" height="61" rx="15" fill="url(#bg)" stroke="#ffffff" stroke-opacity="0.14" stroke-width="2"/>
+
+  <!-- Translucent Vermilion-Amber Colored Vinyl Peeking Right -->
+  <circle cx="38.5" cy="32" r="19" fill="url(#vinyl)"/>
+  <circle cx="38.5" cy="32" r="14.5" stroke="#fff2e6" stroke-opacity="0.22" stroke-width="1.2"/>
+  <circle cx="38.5" cy="32" r="10.2" stroke="#1a0904" stroke-opacity="0.35" stroke-width="1.2"/>
+  <circle cx="38.5" cy="32" r="6.4" fill="#ff5520" stroke="#ffd8c4" stroke-opacity="0.35" stroke-width="1"/>
+  <circle cx="38.5" cy="32" r="2.2" fill="#0d0d10"/>
+
+  <!-- Minimalist Carbon Vinyl Sleeve -->
+  <rect x="9" y="12.5" width="29" height="39" rx="3.5" fill="url(#sleeve)" stroke="#ffffff" stroke-opacity="0.18" stroke-width="1.5"/>
+
+  <!-- Braun Vermilion Live Signal LED -->
+  <circle cx="15.5" cy="19" r="3" fill="#ff4d1a"/>
+
+  <!-- Bold High-Contrast Geometric "S" Monogram for 16px Legibility -->
+  <path
+    d="M27.8 36.4c0-2.5-2-3.9-5.3-4.5l-1.9-.35c-1.5-.28-2.2-.78-2.2-1.62 0-1.08 1.08-1.78 2.85-1.78 1.66 0 2.8.68 3.22 1.82l3.1-1.08c-.85-2.55-3.1-4.05-6.32-4.05-3.92 0-6.5 2.18-6.5 5.32 0 2.58 1.78 4.1 5.05 4.72l1.95.38c1.68.32 2.42.84 2.42 1.74 0 1.15-1.15 1.92-3.12 1.92-1.95 0-3.25-.78-3.75-2.18l-3.22 1.05c.92 2.85 3.35 4.48 6.95 4.48 4.25 0 6.82-2.25 6.82-5.77Z"
+    fill="#f5f3ee"
+  />
+</svg>

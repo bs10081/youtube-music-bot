@@ -86,12 +86,12 @@ export function SearchPane({
       <header className="flex items-center justify-between border-b border-[var(--hairline)] pb-3">
         <div>
           <span className="sona-eyebrow">
-            LIVE OMNIBAR QUERY // 「{query}」
+            SEARCH // 「{query}」
           </span>
           <p className="m-0 mt-1 text-xs text-[var(--ink-2)]">
             {isSearching
-              ? "正在即時檢索 YouTube Music 目錄…"
-              : `找到 ${results.length} 筆結果，點擊立即排入房間佇列`}
+              ? "正在唱片目錄裡為你翻找…"
+              : `共翻找到 ${results.length} 筆，輕點即可排入聆聽清單`}
           </p>
         </div>
         <button
@@ -112,7 +112,7 @@ export function SearchPane({
         <div className="sona-empty">
           <Search size={32} strokeWidth={1.2} />
           <h3>查無符合項目</h3>
-          <p>試試看歌手名、英文歌名，或直接貼上完整的 YouTube / 歌單網址。</p>
+          <p>換個歌手名或外文歌名試試，也可以直接貼上音樂與歌單連結。</p>
         </div>
       ) : (
         <div className="sona-ledger">

@@ -99,15 +99,59 @@ test("LiveDeck transport pauses and plays via real API while keeping server stat
         onEnterCinema={vi.fn()}
         onOpenQueue={vi.fn()}
         onInspectEntity={vi.fn()}
+        webAudioListener={{
+          streamAvailable: true,
+          isListening: true,
+          isConnecting: false,
+          localMuted: false,
+          listenerCount: 2,
+          mode: "both",
+          errorMessage: null,
+          toggleListening: vi.fn(),
+          stopListening: vi.fn(),
+          toggleLocalMute: vi.fn(),
+        }}
       />
     </ToastProvider>,
   );
 
-  expect(screen.getByText("33⅓ RPM")).toBeTruthy();
-  expect(screen.getByText("148 BPM")).toBeTruthy();
+  const telemetryRow = screen.getByLabelText("硬體音訊遙測");
+  const chipLabels = Array.from(telemetryRow.querySelectorAll(".sona-chip")).map(
+    (el) => el.textContent?.trim(),
+  );
+  expect(chipLabels).toEqual([
+    "33⅓ RPM",
+    "SYNC LIVE · 2",
+    "148 BPM",
+    "0-AF -14 LUFS (-5.8dB)",
+    "OPUS",
+    "L2 YT-DLP",
+  ]);
   await userEvent.click(screen.getByRole("button", { name: "暫停" }));
   await waitFor(() => expect(pauseSpy).toHaveBeenCalledTimes(1));
   expect(usePlayerStore.getState().playbackState.isPlaying).toBe(true);
+});
+
+test("PWA manifest, iOS home screen icons, and OpenGraph banner metadata are configured", () => {
+  const html = readFileSync(resolve(process.cwd(), "index.html"), "utf8");
+  const manifest = JSON.parse(
+    readFileSync(resolve(process.cwd(), "public/manifest.webmanifest"), "utf8"),
+  ) as {
+    short_name: string;
+    display: string;
+    icons: Array<{ src: string; sizes: string; purpose?: string }>;
+  };
+
+  expect(html).toContain('rel="manifest" href="/manifest.webmanifest"');
+  expect(html).toContain('rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"');
+  expect(html).toContain('property="og:image" content="/og-banner.jpg"');
+  expect(manifest.short_name).toBe("SONA");
+  expect(manifest.display).toBe("standalone");
+  expect(manifest.icons.map((i) => i.src)).toEqual([
+    "/icon-192.png",
+    "/icon-512.png",
+    "/icon-maskable-512.png",
+  ]);
 });
 
 test("LiveDeck can restart playback when queued tracks exist without an active track", async () => {

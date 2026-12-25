@@ -379,7 +379,7 @@ export function VaultPane() {
               <div className="sona-empty">
                 <ListMusic size={32} strokeWidth={1.2} />
                 <h3>尚未建立任何歌單</h3>
-                <p>建立歌單後會自動同步到伺服器與所有已配對裝置。</p>
+                <p>為不同心境收攏專屬歌單，已配對的裝置都會一同記住。</p>
               </div>
             ) : (
               <div className="sona-ledger">
@@ -575,8 +575,8 @@ export function VaultPane() {
         (savedMixes.length === 0 ? (
           <div className="sona-empty">
             <Radio size={32} strokeWidth={1.2} />
-            <h3>尚無已儲存的電台 Mix</h3>
-            <p>從探索或搜尋啟動任一首歌曲的 Mix，系統會自動保存於此。</p>
+            <h3>尚無留存的電台 Mix</h3>
+            <p>由任一首歌展開的延伸電台，都會留存在此供日後重溫。</p>
           </div>
         ) : (
           <div className="sona-ledger">
@@ -640,13 +640,13 @@ export function VaultPane() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <span className="sona-eyebrow">
-                  SERVER VAULT SYNC · {syncStatus.toUpperCase()}
+                  SYNC ARCHIVE · {syncStatus.toUpperCase()}
                 </span>
                 <h3 className="m-0 mt-1 text-base font-bold">
                   {snapshot?.profileName || "未命名使用者"}
                 </h3>
                 <p className="m-0 mt-1 text-xs text-[var(--ink-2)]">
-                  曲庫由伺服器 SQLite 持久化保存，兩台裝置離線也能無縫同步。
+                  你的收藏與歌單會妥善留存於這間聆聽室，換部裝置也能接續原本的聽歌記憶。
                 </p>
               </div>
               {syncPairCode && (
@@ -690,7 +690,7 @@ export function VaultPane() {
                   type="text"
                   value={pairCodeInput}
                   onChange={(e) => setPairCodeInput(e.target.value)}
-                  placeholder="輸入他機 6 碼配對碼…"
+                  placeholder="輸入另一部裝置的 6 碼配對碼…"
                   className="sona-input mono flex-1 text-xs uppercase"
                   maxLength={6}
                 />
@@ -730,7 +730,7 @@ export function VaultPane() {
                       )}
                     </div>
                     <div className="sona-row-sub">
-                      {dev.connected ? "在線連線中" : "已離線（仍保留同步資格）"}
+                      {dev.connected ? "目前在線" : "暫時離線，再次開啟時將自動接續"}
                     </div>
                   </div>
                   {!dev.isCurrentDevice && snapshot?.syncSessionId && (

@@ -21,9 +21,21 @@ export type SyncAdjustment =
   | { kind: "elastic"; playbackRate: number }
   | { kind: "seek"; seekTo: number };
 
+export interface WebKitFineSnapDecision {
+  shouldSnap: boolean;
+  seekTo: number;
+  driftSec: number;
+}
+
 const LOCK_THRESHOLD_SEC = 0.1;
 const ELASTIC_MAX_DRIFT_SEC = 0.65;
-const WEBKIT_HARD_SEEK_DRIFT_SEC = 1.2;
+const WEBKIT_HARD_SEEK_DRIFT_SEC = 0.3;
+const WEBKIT_FINE_SNAP_FIRST_THRESHOLD_SEC = 0.06;
+const WEBKIT_FINE_SNAP_FINAL_THRESHOLD_SEC = 0.08;
+const WEBKIT_INITIAL_SEEK_LEAD_SEC = 0.25;
+const WEBKIT_WARM_SEEK_DEFAULT_LEAD_SEC = 0.06;
+const WEBKIT_WARM_SEEK_MIN_LEAD_SEC = 0;
+const WEBKIT_WARM_SEEK_MAX_LEAD_SEC = 0.3;
 const SEEK_LEAD_SEC = 0.05;
 const SYNC_INTERVAL_MS = 1000;
 const CLOCK_RECALIBRATE_INTERVAL_MS = 5 * 60 * 1000;
@@ -50,12 +62,13 @@ export function isWebKitBrowser(): boolean {
  *   - |drift| > 650ms: instant HTTP 206 Range seek
  * - Safari / WebKit (iOS + macOS):
  *   - NEVER mutates playbackRate (always 1.00x to prevent CoreAudio AVPlayer audio dropouts)
- *   - Syncs on track start/seek and only hard-seeks if drift exceeds 1.20s
+ *   - Tightens phase lock right after `playing` via warm in-buffer fine-snap, then holds 1.00x
+ *   - Steady-state hard-seek guard triggers only if drift exceeds 300ms (e.g. Wi-Fi stall)
  */
 export function computeSyncAdjustment(
   audioCurrentTime: number,
   targetPosition: number,
-  options?: { webKit?: boolean },
+  options?: { webKit?: boolean; seekLeadSec?: number },
 ): SyncAdjustment {
   if (
     !Number.isFinite(audioCurrentTime) ||
@@ -67,12 +80,16 @@ export function computeSyncAdjustment(
 
   const drift = audioCurrentTime - targetPosition;
   const absDrift = Math.abs(drift);
+  const lead =
+    typeof options?.seekLeadSec === "number" && Number.isFinite(options.seekLeadSec)
+      ? options.seekLeadSec
+      : SEEK_LEAD_SEC;
 
   if (options?.webKit) {
     if (absDrift > WEBKIT_HARD_SEEK_DRIFT_SEC) {
       return {
         kind: "seek",
-        seekTo: Math.max(0, targetPosition + SEEK_LEAD_SEC),
+        seekTo: Math.max(0, targetPosition + lead),
       };
     }
     return { kind: "locked", playbackRate: 1 };
@@ -92,8 +109,67 @@ export function computeSyncAdjustment(
 
   return {
     kind: "seek",
-    seekTo: Math.max(0, targetPosition + SEEK_LEAD_SEC),
+    seekTo: Math.max(0, targetPosition + lead),
   };
+}
+
+/**
+ * Safari / WebKit warm post-`playing` one-shot fine-snap decision:
+ * Once AVPlayer has buffered audio around targetPosition and CoreAudio is warm,
+ * a single in-buffer seek eliminates the 350-800ms cold-start / seek pipeline lag
+ * down to <60ms without ever mutating playbackRate.
+ */
+export function computeWebKitFineSnap(
+  audioCurrentTime: number,
+  targetPosition: number,
+  warmSeekLeadSec: number,
+  attemptIndex: number,
+): WebKitFineSnapDecision {
+  if (
+    !Number.isFinite(audioCurrentTime) ||
+    !Number.isFinite(targetPosition) ||
+    targetPosition < 0
+  ) {
+    return { shouldSnap: false, seekTo: Math.max(0, targetPosition), driftSec: 0 };
+  }
+
+  const driftSec = audioCurrentTime - targetPosition;
+  const threshold =
+    attemptIndex === 0
+      ? WEBKIT_FINE_SNAP_FIRST_THRESHOLD_SEC
+      : WEBKIT_FINE_SNAP_FINAL_THRESHOLD_SEC;
+
+  if (Math.abs(driftSec) <= threshold) {
+    return { shouldSnap: false, seekTo: Math.max(0, targetPosition), driftSec };
+  }
+
+  const safeLead = Math.max(
+    WEBKIT_WARM_SEEK_MIN_LEAD_SEC,
+    Math.min(WEBKIT_WARM_SEEK_MAX_LEAD_SEC, warmSeekLeadSec),
+  );
+  return {
+    shouldSnap: true,
+    seekTo: Math.max(0, targetPosition + safeLead),
+    driftSec,
+  };
+}
+
+/**
+ * Adapts Safari's warm in-buffer seek lead from the measured residual drift after a warm snap.
+ * If Safari landed behind (residualDrift < 0), increase lead; if ahead (residualDrift > 0), decrease lead.
+ */
+export function updateAdaptiveSeekLead(
+  currentLeadSec: number,
+  residualDriftSec: number,
+): number {
+  if (!Number.isFinite(currentLeadSec) || !Number.isFinite(residualDriftSec)) {
+    return WEBKIT_WARM_SEEK_DEFAULT_LEAD_SEC;
+  }
+  const adjusted = currentLeadSec - residualDriftSec * 0.7;
+  return Math.max(
+    WEBKIT_WARM_SEEK_MIN_LEAD_SEC,
+    Math.min(WEBKIT_WARM_SEEK_MAX_LEAD_SEC, Math.round(adjusted * 1000) / 1000),
+  );
 }
 
 function buildTrackAudioUrl(videoId: string): string {
@@ -156,6 +232,11 @@ export function useWebAudioListener(options?: {
   const lastSeekAtRef = useRef(0);
   const serverNowAtPerfZeroRef = useRef<number | null>(null);
   const warmedTrackIdsRef = useRef(new Set<string>());
+  const fineLockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fineLockAttemptsRemainingRef = useRef(0);
+  const fineLockAttemptIndexRef = useRef(0);
+  const adaptiveWarmSeekLeadRef = useRef(WEBKIT_WARM_SEEK_DEFAULT_LEAD_SEC);
+  const pendingAdaptiveLeadRef = useRef<number | null>(null);
 
   const computeAuthoritativeTargetPosition = useCallback((): number => {
     const store = usePlayerStore.getState();
@@ -189,17 +270,110 @@ export function useWebAudioListener(options?: {
   }, []);
 
   const calibrateClock = useCallback(async () => {
-    let best: { serverNowAtPerfZeroMs: number; rttMs: number } | null = null;
-    for (let i = 0; i < 3; i++) {
+    const samples: Array<{ serverNowAtPerfZeroMs: number; rttMs: number }> = [];
+    for (let i = 0; i < 4; i++) {
       const sample = await sampleServerClockOnce();
-      if (sample && (!best || sample.rttMs < best.rttMs)) {
-        best = sample;
+      if (sample) {
+        samples.push(sample);
       }
     }
-    if (best) {
-      serverNowAtPerfZeroRef.current = best.serverNowAtPerfZeroMs;
+    if (samples.length === 0) {
+      return;
+    }
+    // Discard the first warm-up sample (TCP/TLS handshake jitter) when we have subsequent samples
+    const candidates = samples.length > 1 ? samples.slice(1) : samples;
+    let best = candidates[0]!;
+    for (const candidate of candidates) {
+      if (candidate.rttMs < best.rttMs) {
+        best = candidate;
+      }
+    }
+    serverNowAtPerfZeroRef.current = best.serverNowAtPerfZeroMs;
+  }, []);
+
+  const clearFineLockTimer = useCallback(() => {
+    if (fineLockTimerRef.current !== null) {
+      clearTimeout(fineLockTimerRef.current);
+      fineLockTimerRef.current = null;
     }
   }, []);
+
+  const armWebKitFineLock = useCallback(() => {
+    if (!isWebKitBrowser()) return;
+    clearFineLockTimer();
+    fineLockAttemptsRemainingRef.current = 2;
+    fineLockAttemptIndexRef.current = 0;
+    pendingAdaptiveLeadRef.current = null;
+  }, [clearFineLockTimer]);
+
+  const scheduleWebKitFineLockCheck = useCallback(
+    (audio: HTMLAudioElement, delayMs: number) => {
+      if (!isWebKitBrowser()) return;
+      clearFineLockTimer();
+      fineLockTimerRef.current = setTimeout(() => {
+        fineLockTimerRef.current = null;
+        const store = usePlayerStore.getState();
+        if (
+          !desiredListeningRef.current ||
+          !store.playbackState.currentTrack ||
+          !store.playbackState.isPlaying ||
+          store.isLoadingTrack ||
+          audio.paused ||
+          audio.seeking ||
+          audio.readyState < 3
+        ) {
+          return;
+        }
+
+        const targetPos = computeAuthoritativeTargetPosition();
+        const drift = audio.currentTime - targetPos;
+
+        // If this measurement immediately follows a warm snap, calibrate Safari's warm seek lead
+        if (pendingAdaptiveLeadRef.current !== null) {
+          adaptiveWarmSeekLeadRef.current = updateAdaptiveSeekLead(
+            pendingAdaptiveLeadRef.current,
+            drift,
+          );
+          pendingAdaptiveLeadRef.current = null;
+        }
+
+        if (fineLockAttemptsRemainingRef.current <= 0) {
+          return;
+        }
+
+        const decision = computeWebKitFineSnap(
+          audio.currentTime,
+          targetPos,
+          adaptiveWarmSeekLeadRef.current,
+          fineLockAttemptIndexRef.current,
+        );
+
+        if (!decision.shouldSnap) {
+          fineLockAttemptsRemainingRef.current = 0;
+          return;
+        }
+
+        if (
+          Number.isFinite(audio.duration) &&
+          decision.seekTo < Math.max(0, audio.duration - 0.5)
+        ) {
+          try {
+            const appliedLead = adaptiveWarmSeekLeadRef.current;
+            fineLockAttemptsRemainingRef.current -= 1;
+            fineLockAttemptIndexRef.current += 1;
+            pendingAdaptiveLeadRef.current = appliedLead;
+            audio.playbackRate = 1.0;
+            audio.currentTime = decision.seekTo;
+            lastSeekAtRef.current = performance.now();
+          } catch {
+            fineLockAttemptsRemainingRef.current = 0;
+            pendingAdaptiveLeadRef.current = null;
+          }
+        }
+      }, delayMs);
+    },
+    [clearFineLockTimer, computeAuthoritativeTargetPosition],
+  );
 
   const ensureAudioElement = useCallback((): HTMLAudioElement | null => {
     if (typeof Audio === "undefined") {
@@ -224,6 +398,21 @@ export function useWebAudioListener(options?: {
       if (!desiredListeningRef.current) return;
       setIsConnecting(false);
       setErrorMessage(null);
+      if (
+        isWebKitBrowser() &&
+        (fineLockAttemptsRemainingRef.current > 0 ||
+          pendingAdaptiveLeadRef.current !== null)
+      ) {
+        const delayMs = pendingAdaptiveLeadRef.current !== null ? 380 : 320;
+        scheduleWebKitFineLockCheck(audio, delayMs);
+      }
+    });
+
+    audio.addEventListener("seeked", () => {
+      if (!desiredListeningRef.current || audio.paused) return;
+      if (isWebKitBrowser() && pendingAdaptiveLeadRef.current !== null) {
+        scheduleWebKitFineLockCheck(audio, 380);
+      }
     });
 
     audio.addEventListener("waiting", () => {
@@ -240,9 +429,12 @@ export function useWebAudioListener(options?: {
 
     audioRef.current = audio;
     return audio;
-  }, []);
+  }, [scheduleWebKitFineLockCheck]);
 
   const detachAudioElement = useCallback(() => {
+    clearFineLockTimer();
+    fineLockAttemptsRemainingRef.current = 0;
+    pendingAdaptiveLeadRef.current = null;
     loadedTrackIdRef.current = null;
     const el = audioRef.current;
     if (!el) return;
@@ -254,7 +446,7 @@ export function useWebAudioListener(options?: {
     } catch {
       // Ignore detach errors in non-browser/test environments
     }
-  }, []);
+  }, [clearFineLockTimer]);
 
   const syncAudioToTrackAndRoom = useCallback(
     async (
@@ -272,20 +464,31 @@ export function useWebAudioListener(options?: {
 
       const targetPos = computeAuthoritativeTargetPosition();
       const trackChanged = loadedTrackIdRef.current !== videoId;
+      const webKit = isWebKitBrowser();
+      const initialLead = webKit ? WEBKIT_INITIAL_SEEK_LEAD_SEC : SEEK_LEAD_SEC;
+      const warmLead = webKit ? adaptiveWarmSeekLeadRef.current : SEEK_LEAD_SEC;
 
       if (trackChanged) {
         loadedTrackIdRef.current = videoId;
         setIsConnecting(shouldPlay);
         audio.playbackRate = 1.0;
+        if (shouldPlay) {
+          armWebKitFineLock();
+        }
         audio.src = buildTrackAudioUrl(videoId);
         audio.load();
 
         const seekOnceMetadataReady = () => {
           if (loadedTrackIdRef.current !== videoId) return;
           const pos = computeAuthoritativeTargetPosition();
-          if (pos > 0.25 && Number.isFinite(audio.duration) && pos < audio.duration - 0.5) {
+          const seekTarget = pos + initialLead;
+          if (
+            seekTarget > 0.15 &&
+            Number.isFinite(audio.duration) &&
+            seekTarget < audio.duration - 0.5
+          ) {
             try {
-              audio.currentTime = pos + SEEK_LEAD_SEC;
+              audio.currentTime = seekTarget;
               lastSeekAtRef.current = performance.now();
             } catch {
               // Ignore seek before buffer ready
@@ -297,9 +500,12 @@ export function useWebAudioListener(options?: {
           once: true,
         });
       } else if (forceSeek && audio.readyState >= 1) {
+        if (shouldPlay) {
+          armWebKitFineLock();
+        }
         try {
-          if (Math.abs(audio.currentTime - targetPos) > 0.25) {
-            audio.currentTime = Math.max(0, targetPos + SEEK_LEAD_SEC);
+          if (Math.abs(audio.currentTime - targetPos) > 0.12) {
+            audio.currentTime = Math.max(0, targetPos + warmLead);
             lastSeekAtRef.current = performance.now();
           }
         } catch {
@@ -321,12 +527,20 @@ export function useWebAudioListener(options?: {
           );
         }
       } else {
+        clearFineLockTimer();
+        fineLockAttemptsRemainingRef.current = 0;
+        pendingAdaptiveLeadRef.current = null;
         audio.pause();
         audio.playbackRate = 1.0;
         setIsConnecting(false);
       }
     },
-    [computeAuthoritativeTargetPosition, localMuted],
+    [
+      armWebKitFineLock,
+      clearFineLockTimer,
+      computeAuthoritativeTargetPosition,
+      localMuted,
+    ],
   );
 
   const stopListening = useCallback(() => {
@@ -403,13 +617,20 @@ export function useWebAudioListener(options?: {
     });
   }, []);
 
-  // Re-announce listener presence & recalibrate clock whenever WebSocket reconnects
+  // Proactively pre-calibrate NTP clock as soon as WS connects & web streaming is available
+  // so clicking「收聽」starts with an already-calibrated ±5ms server clock anchor
+  useEffect(() => {
+    if (connectionStatus === "connected" && streamAvailable) {
+      void calibrateClock();
+    }
+  }, [connectionStatus, streamAvailable, calibrateClock]);
+
+  // Re-announce listener presence whenever WebSocket reconnects while listening
   useEffect(() => {
     if (connectionStatus === "connected" && isListening) {
       sendPlaybackSocketMessage({ type: "web_listener", listening: true });
-      void calibrateClock();
     }
-  }, [connectionStatus, isListening, calibrateClock]);
+  }, [connectionStatus, isListening]);
 
   // Periodic NTP clock recalibration while listening
   useEffect(() => {
@@ -483,6 +704,7 @@ export function useWebAudioListener(options?: {
       const targetPos = computeAuthoritativeTargetPosition();
       const adj = computeSyncAdjustment(audio.currentTime, targetPos, {
         webKit,
+        seekLeadSec: webKit ? adaptiveWarmSeekLeadRef.current : SEEK_LEAD_SEC,
       });
 
       if (adj.kind === "locked") {
@@ -506,6 +728,9 @@ export function useWebAudioListener(options?: {
           try {
             if (audio.playbackRate !== 1.0) {
               audio.playbackRate = 1.0;
+            }
+            if (webKit) {
+              pendingAdaptiveLeadRef.current = adaptiveWarmSeekLeadRef.current;
             }
             audio.currentTime = adj.seekTo;
             lastSeekAtRef.current = now;

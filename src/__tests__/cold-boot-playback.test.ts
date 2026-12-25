@@ -114,4 +114,41 @@ describe("Cold-boot first-play resilience", () => {
     expect(playUrlSpy).toHaveBeenCalledTimes(2);
     expect(fallbackPlaySpy).not.toHaveBeenCalled();
   });
+
+  test("QueueService.getProgress() preserves mpv time-pos syncedAt timestamp across throttle delays", async () => {
+    const queue = getQueueService();
+    const internal = queue as unknown as {
+      currentTrack: {
+        videoId: string;
+        title: string;
+        artist: string;
+        duration: number;
+      } | null;
+      currentPosition: number;
+      currentPositionUpdatedAt: number;
+      currentDuration: number;
+      isPaused: boolean;
+      isLoadingTrack: boolean;
+    };
+
+    const recordedAt = Date.now() - 180;
+    internal.currentTrack = {
+      videoId: "sync-track-1",
+      title: "Clock Anchor Test",
+      artist: "SONA Lab",
+      duration: 210,
+    };
+    internal.currentPosition = 42.5;
+    internal.currentPositionUpdatedAt = recordedAt;
+    internal.currentDuration = 210;
+    internal.isPaused = false;
+    internal.isLoadingTrack = false;
+
+    const progress = queue.getProgress();
+    const state = queue.getState();
+
+    expect(progress.position).toBe(42.5);
+    expect(progress.syncedAt).toBe(recordedAt);
+    expect(state.syncedAt).toBe(recordedAt);
+  });
 });

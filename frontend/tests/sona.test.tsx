@@ -4,7 +4,11 @@ import { expect, test, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AcousticRackDialog } from "../src/sona/AcousticRackDialog";
-import { computeSyncAdjustment } from "../src/hooks/useWebAudioListener";
+import {
+  computeSyncAdjustment,
+  computeWebKitFineSnap,
+  updateAdaptiveSeekLead,
+} from "../src/hooks/useWebAudioListener";
 import { CratesPane } from "../src/sona/CratesPane";
 import { LiveDeck } from "../src/sona/LiveDeck";
 import { QueuePane } from "../src/sona/QueuePane";
@@ -451,12 +455,27 @@ test("computeSyncAdjustment implements 3-zone Spotify-style clock phase lock (lo
   }
 
   // Safari / WebKit mode: NEVER mutates playbackRate (prevents CoreAudio AVPlayer dropouts)
-  expect(computeSyncAdjustment(9.5, 10.0, { webKit: true })).toEqual({
+  // Holds lock within 300ms steady-state window and hard-seeks beyond 300ms
+  expect(computeSyncAdjustment(9.8, 10.0, { webKit: true })).toEqual({
     kind: "locked",
     playbackRate: 1,
   });
-  expect(computeSyncAdjustment(8.5, 10.0, { webKit: true })).toEqual({
+  expect(
+    computeSyncAdjustment(9.5, 10.0, { webKit: true, seekLeadSec: 0.08 }),
+  ).toEqual({
     kind: "seek",
-    seekTo: 10.05,
+    seekTo: 10.08,
   });
+
+  // Safari / WebKit warm post-playing one-shot fine-snap & adaptive lead calibration
+  expect(computeWebKitFineSnap(9.97, 10.0, 0.06, 0).shouldSnap).toBe(false);
+  const fineSnap = computeWebKitFineSnap(9.45, 10.0, 0.06, 0);
+  expect(fineSnap.shouldSnap).toBe(true);
+  expect(fineSnap.seekTo).toBeCloseTo(10.06, 3);
+  expect(fineSnap.driftSec).toBeCloseTo(-0.55, 3);
+
+  // If Safari still landed 100ms behind after a 0.06s lead, adaptive lead increases smoothly
+  expect(updateAdaptiveSeekLead(0.06, -0.1)).toBeCloseTo(0.13, 3);
+  // If Safari landed 100ms ahead, adaptive lead decreases and stays clamped >= 0
+  expect(updateAdaptiveSeekLead(0.06, 0.15)).toBe(0);
 });

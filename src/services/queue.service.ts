@@ -76,6 +76,7 @@ class QueueService {
   private lastPlayedTrack: Track | null = null;
   private lastManualSeedTrack: Track | null = null;
   private currentPosition = 0;
+  private currentPositionUpdatedAt = 0;
   private currentDuration = 0;
   private isPaused = false;
   private isLoadingTrack = false;
@@ -125,6 +126,7 @@ class QueueService {
 
       if (event.timePos !== undefined) {
         this.currentPosition = event.timePos;
+        this.currentPositionUpdatedAt = Date.now();
         shouldBroadcastProgress = true;
       }
       if (event.duration !== undefined) {
@@ -153,6 +155,7 @@ class QueueService {
           return; // 直接返回，不處理也不廣播
         }
         this.isPaused = event.paused;
+        this.currentPositionUpdatedAt = Date.now();
         shouldBroadcastState = true;
         shouldBroadcastProgress = true;
       }
@@ -402,6 +405,7 @@ class QueueService {
     this.queue = [];
     this.currentTrack = null;
     this.currentPosition = 0;
+    this.currentPositionUpdatedAt = 0;
     this.currentDuration = 0;
     this.isPaused = false;
     this.isLoadingTrack = false;
@@ -569,6 +573,7 @@ class QueueService {
       this.currentTrack = null;
       this.currentTrackBpm = null;
       this.currentPosition = 0;
+      this.currentPositionUpdatedAt = 0;
       this.currentDuration = 0;
       this.isPaused = false;
       this.isLoadingTrack = false;
@@ -607,6 +612,7 @@ class QueueService {
     this.preloadTrackId = null;
     this.currentTrack = nextTrack;
     this.currentPosition = 0;
+    this.currentPositionUpdatedAt = activatedPreloaded ? Date.now() : 0;
     this.currentDuration = nextTrack.duration;
     this.isPaused = false;
     this.isLoadingTrack = !activatedPreloaded;
@@ -805,6 +811,7 @@ class QueueService {
           this.currentTrack = null;
           this.currentTrackBpm = null;
           this.currentPosition = 0;
+          this.currentPositionUpdatedAt = 0;
           this.currentDuration = 0;
           this.isPaused = false;
           this.broadcastQueueChange();
@@ -832,6 +839,7 @@ class QueueService {
         this.currentTrack = null;
         this.currentTrackBpm = null;
         this.currentPosition = 0;
+        this.currentPositionUpdatedAt = 0;
         this.currentDuration = 0;
         this.isPaused = false;
         this.broadcastQueueChange();
@@ -1012,6 +1020,7 @@ class QueueService {
 
     log.debug("Seeking to position", { position: clampedPosition });
     this.currentPosition = clampedPosition;
+    this.currentPositionUpdatedAt = Date.now();
     getPlayerService().seek(clampedPosition);
     this.broadcastProgress({ force: true });
     this.crossfadeStartedForTrackId = null;
@@ -1082,21 +1091,36 @@ class QueueService {
   }
 
   /**
+   * 取得精準同步時間錨點：避免 progress 節流 (250ms) 把舊 position 標上新的 Date.now() 造成系統性延遲。
+   */
+  private getSyncedPositionSnapshot(): { position: number; syncedAt: number } {
+    const syncedAt =
+      this.getIsPlaying() && this.currentPositionUpdatedAt > 0
+        ? this.currentPositionUpdatedAt
+        : Date.now();
+    return {
+      position: this.currentPosition,
+      syncedAt,
+    };
+  }
+
+  /**
    * 取得目前播放狀態
    */
   getState(): PlaybackState {
     const player = getPlayerService();
+    const { position, syncedAt } = this.getSyncedPositionSnapshot();
     return {
       isPlaying: this.getIsPlaying(),
       currentTrack: this.currentTrack,
-      position: this.currentPosition,
+      position,
       duration: this.currentDuration,
       volume: player.getVolume(),
       queue: [...this.queue],
       radioEnabled: this.radioEnabled,
       lastPlayedTrack: this.lastPlayedTrack,
       playbackSettings: { ...this.playbackSettings },
-      syncedAt: Date.now(),
+      syncedAt,
       preloadedTrackId: player.getPreloadedTrackId(),
       audioTelemetry: this.buildAudioTelemetry(),
       webAudio: getWebAudioStreamService().getStatus(),
@@ -1155,12 +1179,13 @@ class QueueService {
   }
 
   getProgress(): PlaybackProgress {
+    const { position, syncedAt } = this.getSyncedPositionSnapshot();
     return {
       trackId: this.currentTrack?.videoId ?? null,
-      position: this.currentPosition,
+      position,
       duration: this.currentDuration,
       isPlaying: this.getIsPlaying(),
-      syncedAt: Date.now(),
+      syncedAt,
     };
   }
 
@@ -1184,6 +1209,7 @@ class QueueService {
     );
     this.currentTrack = null;
     this.currentPosition = 0;
+    this.currentPositionUpdatedAt = 0;
     this.currentDuration = 0;
     this.isPaused = false;
     this.isLoadingTrack = false;
@@ -1536,6 +1562,7 @@ class QueueService {
     this.preloadTrackId = null;
     this.currentTrack = nextTrack;
     this.currentPosition = 0;
+    this.currentPositionUpdatedAt = Date.now();
     this.currentDuration = nextTrack.duration;
     this.isPaused = false;
     this.isLoadingTrack = false;
@@ -1562,6 +1589,7 @@ class QueueService {
     this.lastPlayedTrack = null;
     this.lastManualSeedTrack = null;
     this.currentPosition = 0;
+    this.currentPositionUpdatedAt = 0;
     this.currentDuration = 0;
     this.isPaused = false;
     this.isLoadingTrack = false;

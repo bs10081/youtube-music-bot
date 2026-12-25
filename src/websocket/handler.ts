@@ -56,6 +56,16 @@ export function handleWebSocketMessage(
         getClientId(ws),
         data.listening,
       );
+      if (data.listening) {
+        // 立刻回傳最新 mpv 時間錨點，讓剛加入同步收聽的瀏覽器 0ms 拿到精準對齊基準
+        const progress = getQueueService().getProgress();
+        ws.send(
+          JSON.stringify({
+            type: "playback_progress",
+            progress,
+          } as WSMessage),
+        );
+      }
       return;
     }
 

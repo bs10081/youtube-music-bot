@@ -120,7 +120,9 @@ export const usePlayerStore = create<PlayerStore>((set) => ({
       if (
         state.playbackState.position === progress.position &&
         state.playbackState.duration === progress.duration &&
-        state.playbackState.isPlaying === progress.isPlaying
+        state.playbackState.isPlaying === progress.isPlaying &&
+        (progress.syncedAt === undefined ||
+          state.playbackState.syncedAt === progress.syncedAt)
       ) {
         return { clockAnchorMs: now };
       }

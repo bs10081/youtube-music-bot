@@ -33,28 +33,6 @@ services:
     labels:
       - com.centurylinklabs.watchtower.enable=true
 
-  # 舊版獨立 Folia Web 改為選配 profile（主前端 http://<host>:3000/stage 已內建全螢幕歌詞舞台）
-  # 如需啟用：docker compose --profile folia up -d
-  folia-web:
-    profiles: ["folia"]
-    image: ghcr.io/bs10081/folia-web:latest
-    container_name: folia-web
-    restart: unless-stopped
-    pull_policy: always
-    ports:
-      - "8080:80"
-    depends_on:
-      youtube-music-bot:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:80/"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 5s
-    labels:
-      - com.centurylinklabs.watchtower.enable=true
-
   watchtower:
     image: nickfedor/watchtower:latest
     container_name: watchtower

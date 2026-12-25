@@ -431,6 +431,12 @@ class ApiService {
       `/artists/${encodeURIComponent(artistId)}`,
     );
   }
+
+  async resolveArtist(name: string): Promise<ApiResponse<ArtistDetails>> {
+    return this.request<ArtistDetails>(
+      `/artists/resolve?name=${encodeURIComponent(name)}`,
+    );
+  }
 }
 
 export const api = new ApiService();

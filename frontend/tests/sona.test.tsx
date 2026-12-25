@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { CratesPane } from "../src/sona/CratesPane";
 import { LiveDeck } from "../src/sona/LiveDeck";
 import { QueuePane } from "../src/sona/QueuePane";
+import { SearchPane } from "../src/sona/SearchPane";
 import { useDiscoverStore } from "../src/stores/discoverStore";
 import { useLibraryStore } from "../src/stores/libraryStore";
 import { usePlayerStore } from "../src/stores/playerStore";
@@ -268,4 +269,42 @@ test("Mobile UI polish: full-bleed hero poster, non-wrapping vinyl settings, and
   // 3 & 4. Stage adapts separately for mobile landscape (2-column) and portrait (auto 1fr)
   expect(css).toContain("@media (max-width: 959px) and (orientation: landscape)");
   expect(css).toContain("grid-template-rows: auto minmax(0, 1fr)");
+});
+
+test("SearchPane & CratesPane let users click any artist name (even without artistId) to open Artist Page", async () => {
+  const inspectSpy = vi.fn();
+  usePlayerStore.setState({ connectionStatus: "connected" });
+
+  render(
+    <ToastProvider>
+      <SearchPane
+        query="Sabrina"
+        isSearching={false}
+        results={[
+          {
+            kind: "track",
+            id: "v-1",
+            title: "捂著心跳",
+            artist: "Sabrina 胡恂舞",
+            duration: 195,
+            track: {
+              videoId: "v-1",
+              title: "捂著心跳",
+              artist: "Sabrina 胡恂舞",
+              duration: 195,
+            },
+          },
+        ]}
+        onInspectEntity={inspectSpy}
+        onClearSearch={vi.fn()}
+      />
+    </ToastProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Sabrina 胡恂舞" }));
+  expect(inspectSpy).toHaveBeenCalledWith({
+    kind: "artist",
+    id: undefined,
+    name: "Sabrina 胡恂舞",
+  });
 });

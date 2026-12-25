@@ -64,7 +64,9 @@ export function EntityInspector({
         if (res.success && res.data) setPlaylist(res.data);
         else setError(res.error || "無法載入歌單");
       } else {
-        const res = await api.getArtist(entity.id);
+        const res = entity.id
+          ? await api.getArtist(entity.id)
+          : await api.resolveArtist(entity.name);
         if (!active) return;
         if (res.success && res.data) setArtist(res.data);
         else setError(res.error || "無法載入歌手資訊");
@@ -76,7 +78,7 @@ export function EntityInspector({
     return () => {
       active = false;
     };
-  }, [entity.kind, entity.id]);
+  }, [entity.kind, entity.id, entity.name]);
 
   const queueSingle = async (track: Track, mix = false) => {
     if (!connected || busyId) return;
@@ -165,7 +167,21 @@ export function EntityInspector({
                 {collection.title}
               </h2>
               <p className="m-0 text-sm text-[var(--ink-2)]">
-                {collection.artist}
+                {collection.artist ? (
+                  <button
+                    type="button"
+                    className="sona-link-inline"
+                    onClick={() =>
+                      onInspectEntity({
+                        kind: "artist",
+                        id: collection.artistId,
+                        name: collection.artist,
+                      })
+                    }
+                  >
+                    {collection.artist}
+                  </button>
+                ) : null}
                 {collection.subtitle ? ` · ${collection.subtitle}` : ""}
               </p>
               <div className="pt-2">
@@ -246,28 +262,81 @@ export function EntityInspector({
         </>
       ) : artist ? (
         <div className="flex flex-col gap-7">
-          <div className="flex items-end gap-5">
-            <div className="h-28 w-28 shrink-0 overflow-hidden rounded-full border border-[var(--hairline-strong)] bg-[var(--panel-bg)]">
-              {artist.thumbnail && (
+          <div className="relative overflow-hidden rounded-[10px] border border-[var(--hairline-strong)] bg-[var(--panel-bg)] p-5 isolate">
+            {artist.heroImage && (
+              <>
                 <img
-                  src={artist.thumbnail}
-                  alt={artist.name}
-                  className="h-full w-full object-cover"
+                  src={artist.heroImage}
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 -z-20 h-full w-full object-cover object-center opacity-35"
                 />
-              )}
-            </div>
-            <div className="min-w-0">
-              <span className="sona-eyebrow">
-                ARTIST ARCHIVE{artist.subscriberCount ? ` · ${artist.subscriberCount}` : ""}
-              </span>
-              <h2 className="m-0 mt-1 font-[var(--font-display)] text-2xl font-bold tracking-tight">
-                {artist.name}
-              </h2>
-              {artist.description && (
-                <p className="m-0 mt-1.5 line-clamp-2 text-xs text-[var(--ink-2)]">
-                  {artist.description}
-                </p>
-              )}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-t from-[var(--panel-bg)] via-[var(--panel-bg)]/80 to-transparent"
+                />
+              </>
+            )}
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
+              <div className="h-24 w-24 shrink-0 overflow-hidden rounded-full border border-[var(--hairline-strong)] bg-[var(--deck-bg)] shadow-lg sm:h-28 sm:w-28">
+                {artist.thumbnail ? (
+                  <img
+                    src={artist.thumbnail}
+                    alt={artist.name}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="grid h-full w-full place-items-center text-[var(--ink-3)]">
+                    <Music2 size={32} />
+                  </div>
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <span className="sona-eyebrow">
+                  ARTIST ARCHIVE{artist.subscriberCount ? ` · ${artist.subscriberCount}` : ""}
+                </span>
+                <h2 className="m-0 mt-1 font-[var(--font-display)] text-2xl font-bold tracking-tight">
+                  {artist.name}
+                </h2>
+                {artist.description && (
+                  <p className="m-0 mt-1.5 line-clamp-3 text-xs leading-relaxed text-[var(--ink-2)]">
+                    {artist.description}
+                  </p>
+                )}
+                {(() => {
+                  const topTracks = artist.sections
+                    .flatMap((s) => s.items)
+                    .filter((i): i is Extract<typeof i, { kind: "track" }> => i.kind === "track")
+                    .map((i) => i.track);
+                  if (topTracks.length === 0) return null;
+                  return (
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        className="sona-btn-solid h-8 px-3 text-xs"
+                        disabled={!connected || busyId === "ALL"}
+                        onClick={() => void queueAll(topTracks.slice(0, 10))}
+                      >
+                        {busyId === "ALL" ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <Plus size={14} />
+                        )}
+                        <span>加入熱門歌曲</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="sona-btn-outline h-8 px-3 text-xs"
+                        disabled={!connected || busyId === topTracks[0]!.videoId}
+                        onClick={() => void queueSingle(topTracks[0]!, true)}
+                      >
+                        <Radio size={13} />
+                        <span>啟動歌手 Mix</span>
+                      </button>
+                    </div>
+                  );
+                })()}
+              </div>
             </div>
           </div>
 
@@ -302,18 +371,35 @@ export function EntityInspector({
                     </div>
                     <div className="sona-row-actions">
                       {item.kind === "track" ? (
-                        <button
-                          type="button"
-                          className="sona-tool-btn h-8 w-8"
-                          disabled={!connected || busyId === item.id}
-                          onClick={() => void queueSingle(item.track, false)}
-                        >
-                          <Plus size={16} />
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="sona-tool-btn h-8 w-8"
+                            disabled={!connected || busyId === item.id}
+                            aria-label={`建立 Mix：${item.title}`}
+                            onClick={() => void queueSingle(item.track, true)}
+                          >
+                            <Radio size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="sona-tool-btn h-8 w-8"
+                            disabled={!connected || busyId === item.id}
+                            aria-label={`加入佇列：${item.title}`}
+                            onClick={() => void queueSingle(item.track, false)}
+                          >
+                            {busyId === item.id ? (
+                              <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                              <Plus size={16} />
+                            )}
+                          </button>
+                        </>
                       ) : (
                         <button
                           type="button"
                           className="sona-tool-btn h-8 w-8"
+                          aria-label={`檢視 ${item.title}`}
                           onClick={() =>
                             onInspectEntity({
                               kind: item.kind,

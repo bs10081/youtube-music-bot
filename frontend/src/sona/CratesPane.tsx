@@ -129,23 +129,23 @@ function CrateCard({
         )}
 
         <div className="mt-0.5 truncate text-[11.5px] text-[var(--ink-2)]">
-          {item.artistId ? (
+          {item.artist ? (
             <button
               type="button"
               className="sona-link-inline"
               onClick={() =>
                 onInspectEntity({
                   kind: "artist",
-                  id: item.artistId!,
+                  id:
+                    item.artistId ??
+                    (item.kind === "track" ? item.track.artistId : undefined),
                   name: item.artist,
                 })
               }
             >
               {item.artist}
             </button>
-          ) : (
-            item.artist
-          )}
+          ) : null}
         </div>
 
         <div className="mt-1.5 flex items-center justify-between">
@@ -371,7 +371,29 @@ export function CratesPane({
               className="sona-editorial-meta"
               title={`${featured.title} — ${featured.artist}`}
             >
-              {featured.title} — {featured.artist}
+              <span>{featured.title}</span>
+              {featured.artist && (
+                <>
+                  {" — "}
+                  <button
+                    type="button"
+                    className="sona-link-inline text-inherit underline decoration-white/35 underline-offset-4 hover:text-white"
+                    onClick={() =>
+                      onInspectEntity({
+                        kind: "artist",
+                        id:
+                          featured.artistId ??
+                          (featured.kind === "track"
+                            ? featured.track.artistId
+                            : undefined),
+                        name: featured.artist,
+                      })
+                    }
+                  >
+                    {featured.artist}
+                  </button>
+                </>
+              )}
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
               <button
@@ -455,7 +477,23 @@ export function CratesPane({
                     <span className="text">{entry.track.title}</span>
                   </div>
                   <div className="sona-row-sub">
-                    {entry.track.artist} · {entry.requestCount} 次點播
+                    {entry.track.artist ? (
+                      <button
+                        type="button"
+                        className="sona-link-inline"
+                        onClick={() =>
+                          onInspectEntity({
+                            kind: "artist",
+                            id: entry.track.artistId,
+                            name: entry.track.artist,
+                          })
+                        }
+                      >
+                        {entry.track.artist}
+                      </button>
+                    ) : null}
+                    {" · "}
+                    {entry.requestCount} 次點播
                   </div>
                 </div>
                 <button

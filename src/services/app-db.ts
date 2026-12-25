@@ -22,6 +22,7 @@ export type CacheNamespace =
   | "discover_feed"
   | "track_loudness"
   | "track_bpm"
+  | "artist_resolve"
   | "radio_state";
 
 export interface PersistentCacheRecord<T> {

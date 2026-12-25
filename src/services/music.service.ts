@@ -115,6 +115,9 @@ type MixPanelItem = {
 
 type MusicItemArtist = {
   name?: string;
+  channel_id?: string;
+  id?: string;
+  endpoint?: { payload?: { browseId?: string } };
 };
 
 type MusicItemAlbum = {
@@ -388,14 +391,31 @@ export function normalizeMusicSearchItem(item: MusicSearchItem): Track | null {
 
   const fallbackThumbnail = `https://img.youtube.com/vi/${videoId}/mqdefault.jpg`;
 
+  const artistId = getItemArtistId(item.artists);
+
   return {
     videoId,
     title: item.title || "Unknown",
     artist: getItemArtistName(item.artists),
+    ...(artistId ? { artistId } : {}),
     duration: getDurationSeconds(item.duration),
     thumbnail: getThumbnailUrl(item.thumbnail, fallbackThumbnail),
     album: getAlbumSummary(item.album),
   };
+}
+
+function getItemArtistId(
+  artists: MusicItemArtist[] | undefined,
+): string | undefined {
+  if (!artists) return undefined;
+  for (const artist of artists) {
+    const id =
+      artist?.channel_id?.trim() ||
+      artist?.id?.trim() ||
+      artist?.endpoint?.payload?.browseId?.trim();
+    if (id) return id;
+  }
+  return undefined;
 }
 
 function getItemArtistName(
@@ -1748,6 +1768,68 @@ class MusicService {
       log.error("Failed to get album", {
         error: error instanceof Error ? error.message : String(error),
         albumId,
+      });
+      return null;
+    }
+  }
+
+  async resolveArtistByName(artistName: string): Promise<ArtistDetails | null> {
+    const cleaned = artistName
+      .replace(/\s*-\s*Topic\s*$/i, "")
+      .replace(/\s*VEVO\s*$/i, "")
+      .replace(/\s*\(?(?:feat\.|ft\.|featuring)\s+[^)]*\)?/gi, "")
+      .split(/[,、&/×]+/)[0]
+      ?.trim();
+
+    if (!cleaned || cleaned.toLowerCase() === "unknown") {
+      return null;
+    }
+
+    const cacheKey = cleaned.toLowerCase();
+    const cacheStore = getAppCacheStore();
+
+    try {
+      const cached = cacheStore.get<{ artistId: string }>("artist_resolve", cacheKey);
+      if (cached?.value?.artistId) {
+        return await this.getArtistDetails(cached.value.artistId);
+      }
+    } catch {
+      // Ignore cache read failures
+    }
+
+    try {
+      const yt = await getClient();
+      const search = await yt.music.search(cleaned, { type: "artist" });
+      const candidates =
+        (search as { artists?: { contents?: Array<{ id?: string; name?: string }> } })
+          .artists?.contents || [];
+
+      const exactMatch = candidates.find(
+        (c) => c?.id && c?.name?.trim().toLowerCase() === cacheKey,
+      );
+      const best = exactMatch ?? candidates.find((c) => Boolean(c?.id));
+      const artistId = best?.id?.trim();
+
+      if (!artistId) {
+        return null;
+      }
+
+      try {
+        cacheStore.set(
+          "artist_resolve",
+          cacheKey,
+          { artistId },
+          { expiresAt: Date.now() + 14 * 24 * 60 * 60 * 1000 },
+        );
+      } catch {
+        // Ignore cache write failures
+      }
+
+      return await this.getArtistDetails(artistId);
+    } catch (error) {
+      log.error("Failed to resolve artist by name", {
+        error: error instanceof Error ? error.message : String(error),
+        artistName: cleaned,
       });
       return null;
     }

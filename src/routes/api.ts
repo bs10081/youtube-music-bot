@@ -1404,6 +1404,49 @@ api.get("/albums/:albumId", async (c) => {
  * GET /api/artists/:artistId
  * 取得歌手頁資訊
  */
+api.get("/artists/resolve", async (c) => {
+  const name = normalizeText(c.req.query("name"));
+
+  if (!name) {
+    return c.json<ApiResponse>(
+      {
+        success: false,
+        error: "name is required",
+      },
+      400,
+    );
+  }
+
+  try {
+    const musicService = getMusicService();
+    const artist = await musicService.resolveArtistByName(name);
+
+    if (!artist) {
+      return c.json<ApiResponse>(
+        {
+          success: false,
+          error: "Artist not found",
+        },
+        404,
+      );
+    }
+
+    return c.json<ApiResponse>({
+      success: true,
+      data: artist,
+    });
+  } catch (error) {
+    console.error("Failed to resolve artist:", error);
+    return c.json<ApiResponse>(
+      {
+        success: false,
+        error: error instanceof Error ? error.message : "Failed to resolve artist",
+      },
+      500,
+    );
+  }
+});
+
 api.get("/artists/:artistId", async (c) => {
   const artistId = normalizeText(c.req.param("artistId"));
 

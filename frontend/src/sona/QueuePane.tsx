@@ -722,23 +722,21 @@ export function QueuePane({
                     </span>
                   </div>
                   <div className="sona-row-sub">
-                    {track.artistId ? (
+                    {track.artist ? (
                       <button
                         type="button"
                         className="sona-link-inline"
                         onClick={() =>
                           onInspectEntity({
                             kind: "artist",
-                            id: track.artistId!,
+                            id: track.artistId,
                             name: track.artist,
                           })
                         }
                       >
                         {track.artist}
                       </button>
-                    ) : (
-                      <span>{track.artist}</span>
-                    )}
+                    ) : null}
                     {track.duration > 0 && (
                       <span className="mono ml-2 text-[11px] text-[var(--ink-3)]">
                         {formatTime(track.duration)}

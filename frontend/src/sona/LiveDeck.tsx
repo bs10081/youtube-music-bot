@@ -24,7 +24,7 @@ import { VinylSleeve } from "./VinylSleeve";
 
 export type SonaEntityTarget =
   | { kind: "album"; id: string; name: string }
-  | { kind: "artist"; id: string; name: string }
+  | { kind: "artist"; id?: string; name: string }
   | { kind: "playlist"; id: string; name: string };
 
 interface LiveDeckProps {
@@ -284,23 +284,21 @@ export function LiveDeck({
           <div className="sona-deck-artist-row">
             {track ? (
               <>
-                {track.artistId ? (
+                {track.artist ? (
                   <button
                     type="button"
                     className="sona-link-inline"
                     onClick={() =>
                       onInspectEntity({
                         kind: "artist",
-                        id: track.artistId!,
+                        id: track.artistId,
                         name: track.artist,
                       })
                     }
                   >
                     {track.artist}
                   </button>
-                ) : (
-                  <span>{track.artist}</span>
-                )}
+                ) : null}
 
                 {track.album && (
                   <>

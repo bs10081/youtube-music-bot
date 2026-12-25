@@ -336,7 +336,7 @@ function SonaConsole() {
   const activePaneKey = hasQuery
     ? "search"
     : activeEntity
-      ? `entity:${activeEntity.kind}:${activeEntity.id}`
+      ? `entity:${activeEntity.kind}:${activeEntity.id ?? activeEntity.name}`
       : `tab:${tab}`;
 
   const activeMotionClass = hasQuery

@@ -142,7 +142,22 @@ export function SearchPane({
                       <span className="text">{item.title}</span>
                     </div>
                     <div className="sona-row-sub">
-                      {item.artist} · {item.trackCount} 首歌曲
+                      {item.artist ? (
+                        <button
+                          type="button"
+                          className="sona-link-inline"
+                          onClick={() =>
+                            onInspectEntity({
+                              kind: "artist",
+                              id: item.tracks[0]?.artistId,
+                              name: item.artist,
+                            })
+                          }
+                        >
+                          {item.artist}
+                        </button>
+                      ) : null}{" "}
+                      · {item.trackCount} 首歌曲
                     </div>
                   </div>
                   <div className="sona-row-actions">
@@ -200,7 +215,21 @@ export function SearchPane({
                     </span>
                   </div>
                   <div className="sona-row-sub">
-                    {item.artist}
+                    {item.artist ? (
+                      <button
+                        type="button"
+                        className="sona-link-inline"
+                        onClick={() =>
+                          onInspectEntity({
+                            kind: "artist",
+                            id: item.track.artistId,
+                            name: item.artist,
+                          })
+                        }
+                      >
+                        {item.artist}
+                      </button>
+                    ) : null}
                     {item.track.album && (
                       <>
                         {" · "}

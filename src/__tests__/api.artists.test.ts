@@ -116,4 +116,26 @@ describe("/api/artists/:artistId", () => {
       error: "Artist not found",
     });
   });
+
+  test("GET /api/artists/resolve resolves artist details by name", async () => {
+    const musicService = getMusicService();
+
+    stubMethod(
+      musicService,
+      "resolveArtistByName",
+      (async (name: string) => ({
+        ...artistDetails,
+        name,
+      })) as typeof musicService.resolveArtistByName,
+    );
+
+    const response = await api.request(
+      `/artists/resolve?name=${encodeURIComponent("Sabrina 胡恂舞")}`,
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { success: boolean; data: ArtistDetails };
+    expect(body.success).toBe(true);
+    expect(body.data.name).toBe("Sabrina 胡恂舞");
+  });
 });

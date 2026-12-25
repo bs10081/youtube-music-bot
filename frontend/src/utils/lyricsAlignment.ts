@@ -3,6 +3,8 @@ interface LyricScrollTargetInput {
   activeHeight: number;
   viewportHeight: number;
   scrollHeight: number;
+  /** Viewport vertical anchor fraction (0.5 = center, ~0.32 = upper-middle portrait stage) */
+  anchorRatio?: number;
 }
 
 export function calculateLyricScrollTop({
@@ -10,6 +12,7 @@ export function calculateLyricScrollTop({
   activeHeight,
   viewportHeight,
   scrollHeight,
+  anchorRatio = 0.5,
 }: LyricScrollTargetInput): number {
   if (
     !Number.isFinite(activeOffsetTop) ||
@@ -24,8 +27,12 @@ export function calculateLyricScrollTop({
     return 0;
   }
 
+  const ratio =
+    Number.isFinite(anchorRatio)
+      ? Math.min(Math.max(anchorRatio, 0.1), 0.9)
+      : 0.5;
   const rawTarget =
-    activeOffsetTop - viewportHeight / 2 + activeHeight / 2;
+    activeOffsetTop - viewportHeight * ratio + activeHeight / 2;
   const maxScrollTop = Math.max(0, scrollHeight - viewportHeight);
 
   return Math.min(Math.max(rawTarget, 0), maxScrollTop);

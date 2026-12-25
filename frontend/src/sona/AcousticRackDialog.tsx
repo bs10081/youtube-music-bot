@@ -129,14 +129,14 @@ export function AcousticRackDialog({
 
         <div className="res-dialog-body flex flex-col gap-3">
           {/* Appearance Theme */}
-          <div className="flex items-center justify-between gap-4 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
-            <div>
+          <div className="flex flex-col gap-3 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+            <div className="min-w-0">
               <strong className="block text-[13px] font-semibold">機身外觀塗裝</strong>
               <small className="text-[11.5px] text-[var(--ink-3)]">
                 Carbon Atelier 黑曜石 / Alabaster 溫潤石膏
               </small>
             </div>
-            <div className="inline-flex rounded-[5px] border border-[var(--hairline-strong)] bg-[var(--recessed-bg)] p-0.5">
+            <div className="grid w-full shrink-0 grid-cols-2 rounded-[5px] border border-[var(--hairline-strong)] bg-[var(--recessed-bg)] p-0.5 sm:inline-flex sm:w-auto">
               {(
                 [
                   ["carbon", "Carbon"],
@@ -147,7 +147,7 @@ export function AcousticRackDialog({
                   key={id}
                   type="button"
                   onClick={() => onThemeChange(id)}
-                  className={`h-7 rounded-[4px] border-0 px-3 text-xs font-semibold ${
+                  className={`h-8 whitespace-nowrap rounded-[4px] border-0 px-3 text-xs font-semibold sm:h-7 ${
                     theme === id
                       ? "bg-[var(--ink)] text-[var(--deck-bg)]"
                       : "bg-transparent text-[var(--ink-2)]"
@@ -160,14 +160,14 @@ export function AcousticRackDialog({
           </div>
 
           {/* Vinyl Record Pressing Finish */}
-          <div className="flex items-center justify-between gap-4 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
-            <div>
+          <div className="flex flex-col gap-3 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+            <div className="min-w-0">
               <strong className="block text-[13px] font-semibold">唱片壓製材質</strong>
               <small className="text-[11.5px] text-[var(--ink-3)]">
                 依專輯色相動態壓製煙燻大理石彩膠 / 經典 180g 黑膠
               </small>
             </div>
-            <div className="inline-flex rounded-[5px] border border-[var(--hairline-strong)] bg-[var(--recessed-bg)] p-0.5">
+            <div className="grid w-full shrink-0 grid-cols-2 rounded-[5px] border border-[var(--hairline-strong)] bg-[var(--recessed-bg)] p-0.5 sm:inline-flex sm:w-auto">
               {(
                 [
                   ["colored", "限定彩膠"],
@@ -178,7 +178,7 @@ export function AcousticRackDialog({
                   key={id}
                   type="button"
                   onClick={() => onVinylFinishChange(id)}
-                  className={`h-7 rounded-[4px] border-0 px-3 text-xs font-semibold ${
+                  className={`h-8 whitespace-nowrap rounded-[4px] border-0 px-3 text-xs font-semibold sm:h-7 ${
                     vinylFinish === id
                       ? "bg-[var(--ink)] text-[var(--deck-bg)]"
                       : "bg-transparent text-[var(--ink-2)]"

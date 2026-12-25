@@ -251,6 +251,7 @@ export interface AudioTelemetry {
   loudnessLkfs?: number | null;
   appliedGainDb?: number | null;
   normalizationMode: "native-lufs" | "lufs-static" | "loudnorm" | "off";
+  bpm?: number | null;
   cached?: boolean;
   warmDeck?: boolean;
 }

@@ -72,6 +72,13 @@ test("LiveDeck transport pauses and plays via real API while keeping server stat
     },
     position: 30,
     duration: 210,
+    audioTelemetry: {
+      source: "yt-dlp",
+      codec: "OPUS",
+      normalizationMode: "native-lufs",
+      appliedGainDb: -5.8,
+      bpm: 148,
+    },
   });
   const pauseSpy = vi.spyOn(api, "pause").mockResolvedValue({ success: true });
 
@@ -88,6 +95,8 @@ test("LiveDeck transport pauses and plays via real API while keeping server stat
     </ToastProvider>,
   );
 
+  expect(screen.getByText("33⅓ RPM")).toBeTruthy();
+  expect(screen.getByText("148 BPM")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "暫停" }));
   await waitFor(() => expect(pauseSpy).toHaveBeenCalledTimes(1));
   expect(usePlayerStore.getState().playbackState.isPlaying).toBe(true);
@@ -240,4 +249,23 @@ test("QueuePane supports touch/pointer drag reorder and visibly renders unselect
   expect(
     usePlayerStore.getState().playbackState.queue.map((t) => t.videoId),
   ).toEqual(["q-2", "q-3", "q-1"]);
+});
+
+test("Mobile UI polish: full-bleed hero poster, non-wrapping vinyl settings, and landscape/portrait Stage rules", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/index.css"), "utf8");
+  const crates = readFileSync(resolve(process.cwd(), "src/sona/CratesPane.tsx"), "utf8");
+  const rack = readFileSync(resolve(process.cwd(), "src/sona/AcousticRackDialog.tsx"), "utf8");
+
+  // 1. Explore hero uses full-bleed background + dark gradient scrim
+  expect(crates).toContain("sona-editorial-bg");
+  expect(crates).toContain("sona-editorial-scrim");
+  expect(css).toContain(".sona-editorial-scrim");
+
+  // 2. Settings segmented buttons prevent line-wrapping on mobile
+  expect(rack).toContain("grid-cols-2");
+  expect(rack).toContain("whitespace-nowrap");
+
+  // 3 & 4. Stage adapts separately for mobile landscape (2-column) and portrait (auto 1fr)
+  expect(css).toContain("@media (max-width: 959px) and (orientation: landscape)");
+  expect(css).toContain("grid-template-rows: auto minmax(0, 1fr)");
 });

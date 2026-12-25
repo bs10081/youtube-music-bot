@@ -1656,15 +1656,64 @@
   gap: 32px;
 }
 
+/* Full-Bleed Cinema Poster Hero Banner (Desktop & Mobile) */
 .sona-editorial-banner {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 170px;
-  gap: 24px;
-  align-items: center;
-  padding: 22px 24px;
-  border-radius: 8px;
-  border: 1px solid var(--hairline);
-  background: var(--panel-bg);
+  position: relative;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--hairline-strong);
+  background: #0c0c0f;
+  min-height: 236px;
+  padding: 26px 28px;
+  display: flex;
+  align-items: flex-end;
+  isolation: isolate;
+}
+
+.sona-editorial-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+  z-index: -2;
+  transition: transform 650ms var(--ease-expo);
+}
+
+.sona-editorial-banner:hover .sona-editorial-bg {
+  transform: scale(1.035);
+}
+
+.sona-editorial-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(
+      95deg,
+      rgba(8, 8, 11, 0.92) 0%,
+      rgba(8, 8, 11, 0.78) 46%,
+      rgba(8, 8, 11, 0.28) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(8, 8, 11, 0.14) 0%,
+      rgba(8, 8, 11, 0.45) 55%,
+      rgba(8, 8, 11, 0.88) 100%
+    );
+}
+
+.sona-editorial-content {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  max-width: 540px;
+  color: #f5f3ee;
+}
+
+.sona-editorial-eyebrow {
+  color: rgba(245, 243, 238, 0.72);
 }
 
 .sona-editorial-banner h1 {
@@ -1672,30 +1721,67 @@
   font-family: var(--font-display);
   font-size: clamp(1.55rem, 2.5vw, 2.25rem);
   font-weight: 750;
-  line-height: 1.1;
+  line-height: 1.12;
   letter-spacing: -0.035em;
+  color: #f5f3ee;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.45);
 }
 
 .sona-editorial-banner h1 em {
   font-family: var(--font-serif);
   font-style: italic;
   font-weight: 400;
-  color: var(--vermilion);
+  color: #ff6236;
 }
 
-.sona-editorial-cover {
-  width: 170px;
-  aspect-ratio: 1;
-  border-radius: 4px;
+.sona-editorial-meta {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: rgba(245, 243, 238, 0.82);
+  white-space: nowrap;
   overflow: hidden;
-  border: 1px solid var(--hairline-strong);
-  background: var(--deck-bg);
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.5);
 }
-.sona-editorial-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
+
+.sona-editorial-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 5px;
+  border: 0;
+  background: #f5f3ee;
+  color: #0b0b0d;
+  font-size: 12.5px;
+  font-weight: 650;
+  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.65);
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+.sona-editorial-btn-primary:hover { opacity: 0.92; transform: translateY(-1px); }
+
+.sona-editorial-btn-glass {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(10, 10, 14, 0.48);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #f5f3ee;
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.sona-editorial-btn-glass:hover {
+  background: rgba(10, 10, 14, 0.68);
+  border-color: rgba(255, 255, 255, 0.46);
 }
 
 .sona-pill-row {
@@ -1901,6 +1987,10 @@
 }
 
 .sona-cinema-stage-right {
+  height: 78dvh;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   animation: sona-cinema-rise 540ms var(--ease-expo) 80ms both;
 }
 
@@ -2175,19 +2265,142 @@
   }
 
   .sona-editorial-banner {
-    grid-template-columns: 1fr;
-    gap: 16px;
-    padding: 18px;
-  }
-  .sona-editorial-cover {
-    width: 100%;
-    max-width: 240px;
+    min-height: 316px;
+    padding: 22px 20px;
   }
 
+  .sona-editorial-scrim {
+    background:
+      linear-gradient(
+        180deg,
+        rgba(8, 8, 11, 0.12) 0%,
+        rgba(8, 8, 11, 0.42) 40%,
+        rgba(8, 8, 11, 0.88) 78%,
+        rgba(8, 8, 11, 0.96) 100%
+      );
+  }
+
+  .sona-editorial-content {
+    width: 100%;
+    max-width: none;
+  }
+
+  /* Mobile Portrait Stage: compact vinyl + title on top, full remaining 1fr for upper-anchored lyrics */
   .sona-cinema {
     grid-template-columns: 1fr;
-    padding: 24px 18px;
+    grid-template-rows: auto minmax(0, 1fr);
+    align-items: stretch;
+    padding: max(52px, calc(env(safe-area-inset-top) + 40px)) 16px max(16px, env(safe-area-inset-bottom));
+    gap: 10px;
+  }
+
+  .sona-cinema-stage-left {
+    gap: 10px;
+  }
+
+  .sona-cinema-vinyl {
+    width: clamp(156px, min(25dvh, 50vw), 216px);
+  }
+
+  .sona-cinema-monograph {
+    width: 100%;
+    text-align: center;
+    gap: 4px;
+    padding-left: 0;
+  }
+
+  .sona-cinema-title {
+    font-size: clamp(1.18rem, 5vw, 1.5rem);
+  }
+
+  .sona-cinema-artist {
+    font-size: 0.9rem;
+  }
+
+  .sona-cinema-stage-right {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .sona-cinema .sona-lyrics-mask {
+    mask-image: linear-gradient(180deg, transparent 0%, #000 7%, #000 84%, transparent 100%);
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 7%, #000 84%, transparent 100%);
+  }
+
+  .sona-cinema .sona-lyric-row {
+    font-size: 1.04rem;
+    padding: 8px 10px;
+    gap: 10px;
+  }
+
+  .sona-cinema .sona-lyric-row.is-active {
+    font-size: 1.42rem;
+  }
+
+  .sona-cinema-exit {
+    top: max(12px, env(safe-area-inset-top));
+    right: 16px;
+    height: 30px;
+    padding: 0 11px;
+    font-size: 9.5px;
+  }
+}
+
+/* Mobile & Compact Landscape Stage: desktop-style side-by-side Vinyl (left) + Synced Lyrics (right) */
+@media (max-width: 959px) and (orientation: landscape), (max-height: 520px) and (orientation: landscape) {
+  .sona-cinema {
+    grid-template-columns: minmax(210px, 0.84fr) minmax(0, 1.16fr);
+    grid-template-rows: 1fr;
+    align-items: center;
     gap: 20px;
+    padding: max(14px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left));
+  }
+
+  .sona-cinema-stage-left {
+    gap: 10px;
+  }
+
+  .sona-cinema-vinyl {
+    width: clamp(132px, min(48dvh, 24vw), 210px);
+  }
+
+  .sona-cinema-monograph {
+    width: 100%;
+    text-align: center;
+    gap: 4px;
+    padding-left: 0;
+  }
+
+  .sona-cinema-title {
+    font-size: clamp(1.05rem, 2.3vw, 1.45rem);
+  }
+
+  .sona-cinema-artist {
+    font-size: 0.85rem;
+  }
+
+  .sona-cinema-stage-right {
+    height: 100%;
+    max-height: calc(100dvh - 32px);
+    min-height: 0;
+  }
+
+  .sona-cinema .sona-lyric-row {
+    font-size: clamp(0.95rem, 1.8vw, 1.16rem);
+    padding: 8px 10px;
+    gap: 10px;
+  }
+
+  .sona-cinema .sona-lyric-row.is-active {
+    font-size: clamp(1.25rem, 2.4vw, 1.62rem);
+  }
+
+  .sona-cinema-exit {
+    top: 12px;
+    right: max(16px, env(safe-area-inset-right));
+    height: 30px;
+    padding: 0 11px;
+    font-size: 9.5px;
   }
 }
 

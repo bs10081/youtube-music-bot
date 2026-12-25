@@ -339,6 +339,14 @@ export function LiveDeck({
             <span className={`sona-chip ${isPlaying ? "is-hot" : ""}`}>
               {isPlaying ? "33⅓ RPM" : "IDLE"}
             </span>
+            {typeof telemetry?.bpm === "number" && telemetry.bpm > 0 && (
+              <span
+                className="sona-chip is-accent"
+                title="歌曲偵測節奏（Beats Per Minute，本地音訊分析並永久快取）"
+              >
+                {Math.round(telemetry.bpm)} BPM
+              </span>
+            )}
             <span className="sona-chip">
               {telemetry?.codec ?? "OPUS"}
               {telemetry?.bitrate ? ` ${Math.round(telemetry.bitrate / 1000)}K` : ""}

@@ -242,6 +242,8 @@ export interface AudioTelemetry {
   loudnessLkfs?: number | null;
   appliedGainDb?: number | null;
   normalizationMode: "native-lufs" | "lufs-static" | "loudnorm" | "off";
+  /** 偵測到的歌曲節奏（Beats Per Minute，背景音訊分析並永久快取） */
+  bpm?: number | null;
   cached?: boolean;
   warmDeck?: boolean;
 }

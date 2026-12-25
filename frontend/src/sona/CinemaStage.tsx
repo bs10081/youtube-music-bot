@@ -113,7 +113,7 @@ export function CinemaStage({
             </div>
           </div>
 
-          <div className="sona-cinema-stage-right h-[78dvh] min-h-0 flex flex-col">
+          <div className="sona-cinema-stage-right">
             <LyricsPane cinema />
           </div>
         </>

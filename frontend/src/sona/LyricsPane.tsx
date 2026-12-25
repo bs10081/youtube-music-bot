@@ -19,6 +19,24 @@ export function LyricsPane({ cinema = false }: { cinema?: boolean }) {
   const activeLineRef = useRef<HTMLButtonElement>(null);
   const manualUntilRef = useRef(0);
   const [viewportHeight, setViewportHeight] = useState(0);
+  const [isCompactPortrait, setIsCompactPortrait] = useState(() => {
+    if (typeof window === "undefined" || !window.matchMedia) {
+      return false;
+    }
+    return window.matchMedia("(max-width: 959px) and (orientation: portrait)").matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) {
+      return;
+    }
+    const mq = window.matchMedia("(max-width: 959px) and (orientation: portrait)");
+    const onChange = (event: MediaQueryListEvent) => setIsCompactPortrait(event.matches);
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
+
+  const isPortraitCinema = cinema && isCompactPortrait;
 
   useLayoutEffect(() => {
     const el = containerRef.current;
@@ -30,20 +48,24 @@ export function LyricsPane({ cinema = false }: { cinema?: boolean }) {
     return () => ro.disconnect();
   }, [lyrics.length]);
 
-  const scrollToActive = useCallback((behavior: ScrollBehavior = "smooth") => {
-    const container = containerRef.current;
-    const activeEl = activeLineRef.current;
-    if (!container || !activeEl || container.clientHeight <= 0) return;
+  const scrollToActive = useCallback(
+    (behavior: ScrollBehavior = "smooth") => {
+      const container = containerRef.current;
+      const activeEl = activeLineRef.current;
+      if (!container || !activeEl || container.clientHeight <= 0) return;
 
-    const target = calculateLyricScrollTop({
-      activeOffsetTop: activeEl.offsetTop,
-      activeHeight: activeEl.offsetHeight,
-      viewportHeight: container.clientHeight,
-      scrollHeight: container.scrollHeight,
-    });
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    container.scrollTo({ top: target, behavior: reduce ? "auto" : behavior });
-  }, []);
+      const target = calculateLyricScrollTop({
+        activeOffsetTop: activeEl.offsetTop,
+        activeHeight: activeEl.offsetHeight,
+        viewportHeight: container.clientHeight,
+        scrollHeight: container.scrollHeight,
+        anchorRatio: isPortraitCinema ? 0.32 : 0.5,
+      });
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      container.scrollTo({ top: target, behavior: reduce ? "auto" : behavior });
+    },
+    [isPortraitCinema],
+  );
 
   useEffect(() => {
     if (lyrics.length === 0) return;
@@ -124,7 +146,12 @@ export function LyricsPane({ cinema = false }: { cinema?: boolean }) {
     );
   }
 
-  const spacer = Math.max(72, Math.round(viewportHeight * 0.26));
+  const topSpacer = isPortraitCinema
+    ? Math.max(18, Math.round(viewportHeight * 0.12))
+    : Math.max(72, Math.round(viewportHeight * 0.26));
+  const bottomSpacer = isPortraitCinema
+    ? Math.max(96, Math.round(viewportHeight * 0.42))
+    : topSpacer;
 
   return (
     <div className={`sona-lyrics-mask ${cinema ? "is-cinema" : ""}`}>
@@ -139,7 +166,7 @@ export function LyricsPane({ cinema = false }: { cinema?: boolean }) {
         }}
       >
         <div className="flex flex-col gap-1">
-          <div style={{ height: spacer }} aria-hidden="true" />
+          <div style={{ height: topSpacer }} aria-hidden="true" />
           {lyrics.map((line, index) => {
             const isActive = index === currentIndex;
             const dist = currentIndex < 0 ? index : Math.abs(index - currentIndex);
@@ -176,7 +203,7 @@ export function LyricsPane({ cinema = false }: { cinema?: boolean }) {
               </button>
             );
           })}
-          <div style={{ height: spacer }} aria-hidden="true" />
+          <div style={{ height: bottomSpacer }} aria-hidden="true" />
         </div>
       </div>
     </div>

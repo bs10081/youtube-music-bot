@@ -342,11 +342,24 @@ export function CratesPane({
         </div>
       </div>
 
-      {/* Editorial Feature Banner */}
+      {/* Full-Bleed Cinema Poster Hero Banner */}
       {featured && (
         <section className="sona-editorial-banner" aria-label="精選推薦">
-          <div className="min-w-0">
-            <span className="sona-eyebrow">
+          {featured.thumbnail && (
+            <img
+              src={getOptimizedThumbnail(
+                featured.thumbnail,
+                ThumbnailQuality.HIGH,
+              )}
+              alt=""
+              aria-hidden="true"
+              className="sona-editorial-bg"
+              decoding="async"
+            />
+          )}
+          <div className="sona-editorial-scrim" aria-hidden="true" />
+          <div className="sona-editorial-content">
+            <span className="sona-eyebrow sona-editorial-eyebrow">
               CRATE SELECTION // {marketLabel}
             </span>
             <h1>
@@ -354,13 +367,16 @@ export function CratesPane({
               <br />
               放進 <em>Sound Room.</em>
             </h1>
-            <p className="mt-2.5 truncate text-xs text-[var(--ink-2)]" title={featured.title}>
+            <p
+              className="sona-editorial-meta"
+              title={`${featured.title} — ${featured.artist}`}
+            >
               {featured.title} — {featured.artist}
             </p>
-            <div className="mt-4 flex flex-wrap items-center gap-2">
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                className="sona-btn-solid"
+                className="sona-editorial-btn-primary"
                 disabled={heroBusy || !connected}
                 onClick={() => void playFeatured(false)}
               >
@@ -374,7 +390,7 @@ export function CratesPane({
               {featured.kind === "track" && (
                 <button
                   type="button"
-                  className="sona-btn-outline"
+                  className="sona-editorial-btn-glass"
                   disabled={heroBusy || !connected}
                   onClick={() => void playFeatured(true)}
                 >
@@ -383,19 +399,6 @@ export function CratesPane({
                 </button>
               )}
             </div>
-          </div>
-
-          <div className="sona-editorial-cover">
-            {featured.thumbnail && (
-              <img
-                src={getOptimizedThumbnail(
-                  featured.thumbnail,
-                  ThumbnailQuality.HIGH,
-                )}
-                alt={featured.title}
-                decoding="async"
-              />
-            )}
           </div>
         </section>
       )}

@@ -731,9 +731,10 @@ class PlayerService {
       return;
     }
 
-    // 載入確認中的新曲尚未開始出聲前，忽略舊曲殘留的 eof/idle 事件
+    // 尚未確認成功出聲的 session（含剛因 end-file error 清除 confirmation 的載入失敗會話）
+    // 絕不可將殘留的 eof-reached / idle-active 轉發成假 EOF，避免併發觸發重複 playNext()
     if (
-      session.confirmation?.mode === "playback" &&
+      !session.ready &&
       (message.name === "eof-reached" || message.name === "idle-active")
     ) {
       return;
@@ -1022,9 +1023,16 @@ class PlayerService {
       return;
     }
 
-    if ((code === 0 && !session.ready) || code === null) {
-      const error = new Error(`mpv exited before playback was confirmed (${code ?? signal ?? "unknown"})`);
-      if (!this.rejectSessionConfirmation(session, error)) rejectReady(error);
+    if (!session.ready) {
+      const error =
+        code !== null && code > 0
+          ? new Error(`mpv exited with code ${code}`)
+          : new Error(
+              `mpv exited before playback was confirmed (${code ?? signal ?? "unknown"})`,
+            );
+      if (!this.rejectSessionConfirmation(session, error)) {
+        rejectReady(error);
+      }
       return;
     }
 
@@ -1034,8 +1042,23 @@ class PlayerService {
       }
 
       if (wasActive && !session.eofHandled && this.eventCallback) {
+        session.eofHandled = true;
         this.eventCallback({ eof: true });
       }
+      return;
+    }
+
+    // 已確認正常播放中的 active mpv 若於播到一半異常中斷（如網路抖動、串流提前過期、ALSA 錯誤），
+    // 自動觸發 EOF 復原推進下一首，避免無線電台靜默卡死
+    if (wasActive && !session.eofHandled && this.eventCallback) {
+      log.warn("Active mpv session exited unexpectedly mid-playback; triggering EOF recovery", {
+        code,
+        signal,
+        sessionId: session.id,
+        trackId: session.trackId,
+      });
+      session.eofHandled = true;
+      this.eventCallback({ eof: true });
       return;
     }
 

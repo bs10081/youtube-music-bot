@@ -261,4 +261,348 @@ describe("Loudness Balance 100x + Radio Engine 2.0", () => {
     expect(cancelPreloadCalls).toBe(0);
     expect(state.preloadedId).toBe("q-1");
   });
+
+  test("Overnight infinite marathon: survives exhausted anchor mix via seed-hop, local fallback, and relaxed history without ever stopping", async () => {
+    const queueService = getQueueService();
+    const playerService = getPlayerService();
+    const musicService = getMusicService();
+
+    // Upstream always returns the EXACT same 20 tracks for anchor, and 10 new tracks for alternate seeds
+    const anchorTracks: Track[] = Array.from({ length: 20 }, (_, i) => ({
+      videoId: `anchor-mix-${i + 1}`,
+      title: `Anchor Song ${i + 1}`,
+      artist: `Anchor Artist ${i + 1}`,
+      duration: 210,
+      thumbnail: `https://yt3.googleusercontent.com/a-${i + 1}=w544-h544`,
+    }));
+    const branchTracks: Track[] = Array.from({ length: 10 }, (_, i) => ({
+      videoId: `branch-mix-${i + 1}`,
+      title: `Branch Song ${i + 1}`,
+      artist: `Branch Artist ${i + 1}`,
+      duration: 205,
+      thumbnail: `https://yt3.googleusercontent.com/b-${i + 1}=w544-h544`,
+    }));
+    const localCatalogTracks: Track[] = Array.from({ length: 10 }, (_, i) => ({
+      videoId: `local-room-${i + 1}`,
+      title: `Local Song ${i + 1}`,
+      artist: `Local Artist ${i + 1}`,
+      duration: 195,
+    }));
+
+    const mixSeedHistory: string[] = [];
+    const playedSequence: string[] = [];
+
+    stubMethod(playerService, "isCurrentlyPlaying", () => false);
+    stubMethod(playerService, "stop", () => {});
+    stubMethod(playerService, "playUrl", async (_url: string, opts?: { trackId?: string | null }) => {
+      if (opts?.trackId) playedSequence.push(opts.trackId);
+    });
+    stubMethod(musicService, "getMixTracks", async (seedId: string) => {
+      mixSeedHistory.push(seedId);
+      if (seedId === "manual-seed") return anchorTracks;
+      return branchTracks;
+    });
+    stubMethod(musicService, "getStreamUrl", async (videoId: string) => ({
+      url: `https://stream/${videoId}`,
+      source: "youtubei" as const,
+      loudnessLkfs: -10,
+    }));
+    stubMethod(musicService, "getLyrics", async () => []);
+    stubMethod(
+      queueService as unknown as { getLocalRoomFallbackTracks: () => Track[] },
+      "getLocalRoomFallbackTracks",
+      () => localCatalogTracks,
+    );
+
+    await queueService.addToQueue({
+      videoId: "manual-seed",
+      title: "Manual Seed",
+      artist: "Manual Artist",
+      duration: 200,
+    });
+    queueService.enableRadio();
+
+    // Simulate 60 consecutive track endings (> total 40 unique tracks in universe!)
+    for (let step = 0; step < 60; step++) {
+      await queueService.playNext();
+      const state = queueService.getState();
+      expect(state.currentTrack).not.toBeNull();
+      expect(state.isPlaying).toBe(true);
+    }
+
+    // All three tiers were exercised: anchor -> branch hop -> local room -> relaxed loop
+    expect(playedSequence.length).toBe(61); // 1 manual + 60 radio advances
+    expect(playedSequence.some((id) => id.startsWith("branch-mix-"))).toBe(true);
+    expect(playedSequence.some((id) => id.startsWith("local-room-"))).toBe(true);
+    expect(mixSeedHistory.some((seed) => seed !== "manual-seed")).toBe(true);
+    // No immediate back-to-back duplicate song
+    for (let i = 1; i < playedSequence.length; i++) {
+      expect(playedSequence[i]).not.toBe(playedSequence[i - 1]);
+    }
+  });
+
+  test("Empty-queue radio playNext does not double-skip the newly hydrated first track", async () => {
+    const queueService = getQueueService();
+    const playerService = getPlayerService();
+    const musicService = getMusicService();
+
+    const playedIds: string[] = [];
+    const mixBatch: Track[] = [
+      { videoId: "first-radio", title: "First Radio", artist: "Artist 1", duration: 200 },
+      { videoId: "second-radio", title: "Second Radio", artist: "Artist 2", duration: 200 },
+    ];
+
+    stubMethod(playerService, "isCurrentlyPlaying", () => false);
+    stubMethod(playerService, "stop", () => {});
+    stubMethod(playerService, "playUrl", async (_url: string, opts?: { trackId?: string | null }) => {
+      if (opts?.trackId) playedIds.push(opts.trackId);
+    });
+    stubMethod(musicService, "getMixTracks", async () => mixBatch);
+    stubMethod(musicService, "getStreamUrl", async (videoId: string) => ({
+      url: `https://stream/${videoId}`,
+      source: "youtubei" as const,
+      loudnessLkfs: -11,
+    }));
+    stubMethod(musicService, "getLyrics", async () => []);
+
+    // Simulate idle state with a remembered manual seed and radio enabled (currentTrack === null, queue === [])
+    (queueService as unknown as {
+      lastManualSeedTrack: Track | null;
+      radioEnabled: boolean;
+    }).lastManualSeedTrack = {
+      videoId: "remembered-seed",
+      title: "Remembered",
+      artist: "Seed Artist",
+      duration: 200,
+    };
+    (queueService as unknown as { radioEnabled: boolean }).radioEnabled = true;
+
+    await queueService.playNext();
+
+    // Must play ONLY "first-radio" once, never double-advancing to "second-radio"!
+    expect(playedIds).toEqual(["first-radio"]);
+    expect(queueService.getState().currentTrack?.videoId).toBe("first-radio");
+    expect(queueService.getState().queue.map((t) => t.videoId)).toEqual(["second-radio"]);
+  });
+
+  test("Active confirmed mpv session triggers EOF recovery if it crashes mid-playback", () => {
+    const playerService = getPlayerService();
+    let eofCount = 0;
+
+    playerService.onEvent((evt) => {
+      if (evt.eof) eofCount += 1;
+    });
+
+    const internal = playerService as unknown as {
+      activeSession: Record<string, unknown> | null;
+      handleSessionExit: (
+        session: Record<string, unknown>,
+        code: number | null,
+        signal: NodeJS.Signals | null,
+        settle: (ready: boolean) => void,
+        reject: (error: Error) => void,
+      ) => void;
+    };
+
+    // Case 1: Active confirmed session exits with code 1 (network / stream drop)
+    const crashedSession = {
+      id: 101,
+      purpose: "active",
+      process: {},
+      ipcSocket: null,
+      eofHandled: false,
+      ready: true,
+      trackId: "mid-crash-1",
+      confirmation: null,
+    };
+    internal.activeSession = crashedSession;
+    internal.handleSessionExit(crashedSession, 1, null, () => {}, () => {});
+    expect(eofCount).toBe(1);
+
+    // Case 2: Active confirmed session killed by signal (SIGKILL / OOM)
+    const killedSession = {
+      id: 102,
+      purpose: "active",
+      process: {},
+      ipcSocket: null,
+      eofHandled: false,
+      ready: true,
+      trackId: "mid-crash-2",
+      confirmation: null,
+    };
+    internal.activeSession = killedSession;
+    internal.handleSessionExit(killedSession, null, "SIGKILL", () => {}, () => {});
+    expect(eofCount).toBe(2);
+  });
+
+  test("Radio automatically recovers after a transient 3-failure network outage via backoff timer", async () => {
+    const queueService = getQueueService();
+    const playerService = getPlayerService();
+    const musicService = getMusicService();
+
+    let outageActive = true;
+    const playedIds: string[] = [];
+
+    const poolTracks: Track[] = Array.from({ length: 8 }, (_, i) => ({
+      videoId: `net-track-${i + 1}`,
+      title: `Net Track ${i + 1}`,
+      artist: `Net Artist ${i + 1}`,
+      duration: 200,
+    }));
+
+    stubMethod(playerService, "isCurrentlyPlaying", () => false);
+    stubMethod(playerService, "stop", () => {});
+    stubMethod(playerService, "play", async () => {
+      if (outageActive) throw new Error("network down");
+    });
+    stubMethod(playerService, "playUrl", async (_url: string, opts?: { trackId?: string | null }) => {
+      if (outageActive) throw new Error("network down");
+      if (opts?.trackId) playedIds.push(opts.trackId);
+    });
+    stubMethod(musicService, "getMixTracks", async () => poolTracks);
+    stubMethod(musicService, "getStreamUrl", async (videoId: string) => ({
+      url: `https://stream/${videoId}`,
+      source: "youtubei" as const,
+      loudnessLkfs: -10,
+    }));
+    stubMethod(musicService, "getTrackLoudness", async () => ({
+      loudnessLkfs: -10,
+      loudnessDb: 4,
+    }));
+    stubMethod(musicService, "getLyrics", async () => []);
+    // Speed up backoff timer for unit test (15ms instead of 15s)
+    stubMethod(
+      queueService as unknown as { getRadioRecoveryDelayMs: (n: number) => number },
+      "getRadioRecoveryDelayMs",
+      () => 15,
+    );
+
+    // Seed and enable radio while outage starts right after first manual track
+    outageActive = false;
+    await queueService.addToQueue({
+      videoId: "manual-ok",
+      title: "Manual OK",
+      artist: "Artist OK",
+      duration: 200,
+    });
+    queueService.enableRadio();
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Simulate transient network outage -> 3 consecutive radio failures hit burst limit
+    outageActive = true;
+    await queueService.playNext();
+    expect(queueService.getState().currentTrack).toBeNull();
+
+    // Network comes back up -> scheduled backoff timer auto-resumes playback!
+    outageActive = false;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(queueService.getState().currentTrack).not.toBeNull();
+    expect(queueService.getState().isPlaying).toBe(true);
+    expect(playedIds.length).toBeGreaterThanOrEqual(2);
+  });
+
+  test("Unconfirmed mpv session does not emit fake EOF when end-file error is followed by idle-active", () => {
+    const playerService = getPlayerService();
+    let eofCalls = 0;
+    playerService.onEvent((evt) => {
+      if (evt.eof) eofCalls += 1;
+    });
+
+    const internal = playerService as unknown as {
+      activeSession: Record<string, unknown> | null;
+      handleIpcMessage: (session: Record<string, unknown>, data: string) => void;
+    };
+
+    let rejectedError: Error | null = null;
+    const failedSession = {
+      id: 201,
+      purpose: "active",
+      process: {},
+      ipcSocket: null,
+      ipcBuffer: "",
+      eofHandled: false,
+      ready: false,
+      trackId: "bad-load-1",
+      confirmation: {
+        mode: "playback",
+        timer: setTimeout(() => {}, 10_000),
+        settle: () => {},
+        reject: (err: Error) => {
+          rejectedError = err;
+        },
+      },
+    };
+    internal.activeSession = failedSession;
+
+    // Exact IPC sequence observed on Pi: end-file (error) clears confirmation, then idle-active: true arrives
+    internal.handleIpcMessage(
+      failedSession,
+      `${JSON.stringify({ event: "end-file", reason: "error" })}\n${JSON.stringify({ event: "property-change", name: "idle-active", data: true })}\n`,
+    );
+
+    expect(rejectedError).not.toBeNull();
+    expect(eofCalls).toBe(0);
+  });
+
+  test("Stale concurrent playNext failure cannot overwrite active currentTrack with null (prevents ghost playback)", async () => {
+    const queueService = getQueueService();
+    const playerService = getPlayerService();
+    const musicService = getMusicService();
+
+    let rejectTrack1Play!: (err: Error) => void;
+    let resolveTrack2Play!: () => void;
+
+    stubMethod(playerService, "isCurrentlyPlaying", () => false);
+    stubMethod(playerService, "stop", () => {});
+    stubMethod(playerService, "play", async () => {
+      throw new Error("fallback failed");
+    });
+    stubMethod(playerService, "playUrl", async (_url: string, opts?: { trackId?: string | null }) => {
+      if (opts?.trackId === "stale-1") {
+        return new Promise<void>((_resolve, reject) => {
+          rejectTrack1Play = reject;
+        });
+      }
+      if (opts?.trackId === "fresh-2") {
+        return new Promise<void>((resolve) => {
+          resolveTrack2Play = resolve;
+        });
+      }
+    });
+    stubMethod(musicService, "getStreamUrl", async (videoId: string) => ({
+      url: `https://stream/${videoId}`,
+      source: "yt-dlp" as const,
+      loudnessLkfs: -9,
+    }));
+    stubMethod(musicService, "getTrackLoudness", async () => ({
+      loudnessLkfs: -9,
+      loudnessDb: 5,
+    }));
+    stubMethod(musicService, "getLyrics", async () => []);
+
+    // Queue two radio tracks directly and trigger playNext #1
+    (queueService as unknown as { queue: Track[] }).queue = [
+      { videoId: "stale-1", title: "Stale One", artist: "A", duration: 200, radioGenerated: true },
+      { videoId: "fresh-2", title: "Fresh Two", artist: "B", duration: 200, radioGenerated: true },
+    ];
+
+    const p1 = queueService.playNext();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(queueService.getState().currentTrack?.videoId).toBe("stale-1");
+
+    // Newer playNext #2 starts before #1 finishes
+    const p2 = queueService.playNext();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(queueService.getState().currentTrack?.videoId).toBe("fresh-2");
+
+    // Now stale #1 fails (e.g. cancelled) -> MUST NOT clobber fresh-2!
+    rejectTrack1Play(new Error("Playback session was cancelled before start"));
+    await p1;
+    resolveTrack2Play();
+    await p2;
+
+    const finalState = queueService.getState();
+    expect(finalState.currentTrack?.videoId).toBe("fresh-2");
+    expect(finalState.isPlaying).toBe(true);
+  });
 });

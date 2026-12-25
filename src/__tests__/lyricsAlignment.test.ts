@@ -42,4 +42,25 @@ describe("lyrics alignment helpers", () => {
     expect(isLyricScrollAligned(320, 321)).toBe(true);
     expect(isLyricScrollAligned(320, 325)).toBe(false);
   });
+
+  test("should support upper-middle anchorRatio for portrait mobile stage", () => {
+    const centered = calculateLyricScrollTop({
+      activeOffsetTop: 400,
+      activeHeight: 40,
+      viewportHeight: 300,
+      scrollHeight: 1200,
+      anchorRatio: 0.5,
+    });
+    const upperAnchored = calculateLyricScrollTop({
+      activeOffsetTop: 400,
+      activeHeight: 40,
+      viewportHeight: 300,
+      scrollHeight: 1200,
+      anchorRatio: 0.32,
+    });
+
+    expect(centered).toBe(270);
+    expect(upperAnchored).toBe(324);
+    expect(upperAnchored).toBeGreaterThan(centered);
+  });
 });

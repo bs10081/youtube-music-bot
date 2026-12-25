@@ -11,6 +11,7 @@ import { api, type SystemInfoResponse } from "@/services/api";
 import { usePlayerStore } from "@/stores/playerStore";
 import { useToast } from "@/components/ui/toast";
 import { frontendAppMetadata } from "@/lib/app-metadata";
+import type { WebAudioListenerHandle } from "@/hooks/useWebAudioListener";
 import type {
   AudioOutputStatus,
   FoliaBridgeStatus,
@@ -30,6 +31,7 @@ interface AcousticRackDialogProps {
   onSolidChange: (solid: boolean) => void;
   authSession?: RoomAuthSession;
   onLogout?: () => Promise<void>;
+  webAudioListener?: WebAudioListenerHandle;
 }
 
 const CROSSFADE_PRESETS = [1, 2, 4, 6, 8] as const;
@@ -45,6 +47,7 @@ export function AcousticRackDialog({
   onSolidChange,
   authSession,
   onLogout,
+  webAudioListener,
 }: AcousticRackDialogProps) {
   const settings = usePlayerStore((s) => s.playbackState.playbackSettings);
   const webAudio = usePlayerStore((s) => s.playbackState.webAudio);
@@ -62,6 +65,7 @@ export function AcousticRackDialog({
   const [busy, setBusy] = useState(false);
 
   const isAdmin = authSession ? authSession.isAdmin : true;
+  const canControlRoom = authSession ? authSession.canControl : true;
 
   useEffect(() => {
     if (wsAudioOutput) setAudioOutput(wsAudioOutput);
@@ -296,6 +300,70 @@ export function AcousticRackDialog({
               ))}
             </div>
           </div>
+
+          {/* Personal Web Listening Control Mode (Apple Music Radio decoupled vs Room Remote) */}
+          {webAudio?.featureEnabled && webAudioListener && (
+            <div className="flex flex-col gap-3 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                <div className="min-w-0">
+                  <strong className="block text-[13px] font-semibold">
+                    網頁收聽控制方式
+                  </strong>
+                  <small className="text-[11.5px] text-[var(--ink-3)]">
+                    {!canControlRoom || webAudioListener.decoupledMode
+                      ? "獨立電台模式：暫停與音量僅影響這部裝置，再按播放即刻追回直播"
+                      : "遙控主機模式：播放鍵與音量將同步操控房間實體音響"}
+                  </small>
+                </div>
+                {canControlRoom ? (
+                  <div className="grid w-full shrink-0 grid-cols-2 rounded-[5px] border border-[var(--hairline-strong)] bg-[var(--recessed-bg)] p-0.5 sm:inline-flex sm:w-auto">
+                    {(
+                      [
+                        [true, "獨立電台"],
+                        [false, "遙控主機"],
+                      ] as const
+                    ).map(([enabled, label]) => (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => webAudioListener.setDecoupledMode(enabled)}
+                        className={`h-8 whitespace-nowrap rounded-[4px] border-0 px-3 text-xs font-semibold sm:h-7 ${
+                          webAudioListener.decoupledMode === enabled
+                            ? "bg-[var(--ink)] text-[var(--deck-bg)]"
+                            : "bg-transparent text-[var(--ink-2)]"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="sona-chip shrink-0">獨立電台</span>
+                )}
+              </div>
+
+              {canControlRoom && webAudioListener.decoupledMode && (
+                <label className="flex cursor-pointer items-center justify-between gap-4 border-t border-[var(--hairline)] pt-2.5">
+                  <div className="min-w-0">
+                    <span className="block text-xs font-medium text-[var(--ink)]">
+                      獨立電台下仍允許跳歌與拖曳進度
+                    </span>
+                    <small className="text-[11px] text-[var(--ink-3)]">
+                      關閉時如廣播電台僅收聽直播，避免誤觸房間正在播放的曲目
+                    </small>
+                  </div>
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 shrink-0 accent-[var(--vermilion)]"
+                    checked={webAudioListener.allowDecoupledSkipSeek}
+                    onChange={(e) =>
+                      webAudioListener.setAllowDecoupledSkipSeek(e.target.checked)
+                    }
+                  />
+                </label>
+              )}
+            </div>
+          )}
 
           {/* Solid Material Toggle */}
           <label className="flex cursor-pointer items-center justify-between gap-4 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">

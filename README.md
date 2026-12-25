@@ -6,7 +6,7 @@
 
 > 一座專為共享空間與私人書房打造的黑膠聆聽室 WebUI —— 基於 YouTube Music、Bun、Hono 與 mpv，結合 **Swiss Acoustic Monolith** 設計系統、**主機與瀏覽器毫秒級同步收聽**、**限定彩膠唱盤**、**原生 AI Agent 接入（Remote MCP / Tokenbar / CLI）** 與 **樹莓派 3B 等級低資源極致最佳化**。
 
-![Version](https://img.shields.io/badge/version-0.21.1-ff4d1a?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.22.0-ff4d1a?style=flat-square)
 ![Runtime](https://img.shields.io/badge/runtime-Bun-f5f3ee?style=flat-square)
 ![Frontend](https://img.shields.io/badge/frontend-React%2019%20%2B%20Vite-141418?style=flat-square)
 ![Registry](https://img.shields.io/badge/image-GHCR%20amd64%20%2F%20arm64-0e0e11?style=flat-square)
@@ -186,7 +186,7 @@ bun run build
 |---|---|---|
 | **基礎服務** | `PORT` / `HOST` / `LOG_LEVEL` | 服務埠號（預設 `3000`）、綁定位址、日誌等級 |
 | **資料持久化** | `SYNC_STATE_DB_PATH` / `APP_CACHE_DB_PATH` / `DISCOVER_STATS_DB_PATH` | SQLite 資料庫路徑（曲庫同步、LUFS/BPM/歌詞/電台狀態、熱播統計） |
-| **網頁同步串流** | `WEB_STREAM_ENABLED` / `AUDIO_OUTPUT_MODE_DEFAULT` | 是否開啟網頁收聽開關（`true`/`false`）、預設模式（`host`/`web`/`both`） |
+| **網頁同步串流** | `WEB_STREAM_ENABLED` / `AUDIO_OUTPUT_MODE_DEFAULT` / `WEB_DECOUPLED_DEFAULT` | 是否開啟網頁收聽開關（`true`/`false`）、預設模式（`host`/`web`/`both`）、預設獨立電台模式（預設 `true`） |
 | **房間權限分享** | `ROOM_AUTH_ENABLED` / `ROOM_PASSCODE` / `ROOM_ADMIN_KEY` | 啟用入場驗證、共享口令（DJ 權限）、房主管理金鑰 |
 | **AI 接入** | `AGENT_API_TOKEN` / `AGENT_JOIN_CODE` | MCP / Agent API 金鑰與 Tokenbar 配對口令 |
 | **Tokenbar A2A** | `TOKENBAR_ENABLED` / `TOKENBAR_BASE_URL` / `TOKENBAR_NAME` / `TOKENBAR_REQUIRE_JOIN_CODE` | 啟用 Tokenbar 橋接與自動配對設定 |

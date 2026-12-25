@@ -326,11 +326,18 @@ function SonaConsole() {
         e.preventDefault();
         const st = usePlayerStore.getState();
         if (st.connectionStatus !== "connected") return;
+        if (webAudioListener.isRadioOnlyControl) {
+          if (st.playbackState.isPlaying) {
+            void webAudioListener.toggleLocalPlayPause();
+          }
+          return;
+        }
         if (st.playbackState.isPlaying) void api.pause();
         else if (st.playbackState.currentTrack || st.playbackState.queue.length > 0) {
           void api.play();
         }
       } else if (e.shiftKey && e.key === "ArrowRight") {
+        if (!webAudioListener.canSkipAndSeek) return;
         e.preventDefault();
         void api.skip();
       } else if (e.key === "1") {
@@ -346,7 +353,12 @@ function SonaConsole() {
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [focusOmnibar, switchTab, toggleCinema]);
+  }, [
+    focusOmnibar,
+    switchTab,
+    toggleCinema,
+    webAudioListener,
+  ]);
 
   const activePaneKey = hasQuery
     ? "search"
@@ -550,7 +562,9 @@ function SonaConsole() {
                 )}
                 <span>
                   {webAudioListener.isListening
-                    ? "收聽中"
+                    ? webAudioListener.isLocalPaused
+                      ? "已暫停"
+                      : "收聽中"
                     : webAudioListener.isConnecting
                       ? "連線中"
                       : "收聽"}
@@ -670,23 +684,46 @@ function SonaConsole() {
               <button
                 type="button"
                 className="sona-tool-btn h-8 w-8"
-                aria-label={isPlaying ? "暫停" : "播放"}
-                onClick={() => void (isPlaying ? api.pause() : api.play())}
+                aria-label={
+                  webAudioListener.isRadioOnlyControl
+                    ? webAudioListener.isLocalPaused
+                      ? "回到直播"
+                      : "暫停本機收聽"
+                    : isPlaying
+                      ? "暫停"
+                      : "播放"
+                }
+                disabled={webAudioListener.isRadioOnlyControl && !isPlaying}
+                onClick={() => {
+                  if (webAudioListener.isRadioOnlyControl) {
+                    void webAudioListener.toggleLocalPlayPause();
+                  } else {
+                    void (isPlaying ? api.pause() : api.play());
+                  }
+                }}
               >
-                {isPlaying ? (
+                {webAudioListener.isRadioOnlyControl ? (
+                  webAudioListener.isLocalPaused || !isPlaying ? (
+                    <Play size={15} fill="currentColor" />
+                  ) : (
+                    <Pause size={15} fill="currentColor" />
+                  )
+                ) : isPlaying ? (
                   <Pause size={15} fill="currentColor" />
                 ) : (
                   <Play size={15} fill="currentColor" />
                 )}
               </button>
-              <button
-                type="button"
-                className="sona-tool-btn h-8 w-8"
-                aria-label="下一首"
-                onClick={() => void api.skip()}
-              >
-                <SkipForward size={15} />
-              </button>
+              {webAudioListener.canSkipAndSeek && (
+                <button
+                  type="button"
+                  className="sona-tool-btn h-8 w-8"
+                  aria-label="下一首"
+                  onClick={() => void api.skip()}
+                >
+                  <SkipForward size={15} />
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -753,6 +790,7 @@ function SonaConsole() {
         onSolidChange={setSolid}
         authSession={authSession}
         onLogout={logoutAuth}
+        webAudioListener={webAudioListener}
       />
       <PlaylistPickerModal />
     </>

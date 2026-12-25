@@ -15,6 +15,16 @@ export function isWebStreamFeatureEnabled(): boolean {
   return parseBoolEnv(process.env.WEB_STREAM_ENABLED);
 }
 
+/**
+ * 預設是否啟用「獨立電台模式」（Apple Music Radio 模式，預設 true）：
+ * 網頁收聽的暫停、恢復直播與音量與主機完全脫鉤。
+ */
+export function isWebDecoupledDefaultEnabled(): boolean {
+  const raw = process.env.WEB_DECOUPLED_DEFAULT?.trim().toLowerCase();
+  if (!raw) return true;
+  return !(raw === "false" || raw === "0" || raw === "no");
+}
+
 export function normalizePlaybackOutputMode(
   raw: string | undefined,
 ): PlaybackOutputMode {
@@ -173,6 +183,7 @@ class WebAudioStreamService {
       streamUrl: "/api/audio/track",
       // Zero-transcode direct Range proxy requires no external encoder; always ready when enabled.
       encoderAvailable: featureEnabled,
+      decoupledDefault: isWebDecoupledDefaultEnabled(),
     };
   }
 

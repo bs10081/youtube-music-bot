@@ -132,9 +132,36 @@ export function LiveDeck({
   const isNextPreloaded = Boolean(
     nextTrack && preloadedTrackId && nextTrack.videoId === preloadedTrackId,
   );
+  const isRadioOnlyControl = Boolean(webAudioListener?.isRadioOnlyControl);
+  const isLocalPaused = Boolean(
+    isRadioOnlyControl && webAudioListener?.isLocalPaused,
+  );
+  const canSkipAndSeek = webAudioListener
+    ? webAudioListener.canSkipAndSeek
+    : true;
+  const effectiveVolume = isRadioOnlyControl
+    ? webAudioListener?.localMuted
+      ? 0
+      : (webAudioListener?.localVolume ?? 100)
+    : displayVolume;
+  const vinylSpinning = isPlaying && !isLoadingTrack && !isLocalPaused;
 
   const runTransport = async (action: "toggle" | "skip") => {
     if (transportBusy || !connected || !hasMedia || isLoadingTrack) return;
+
+    if (action === "toggle" && isRadioOnlyControl && webAudioListener) {
+      if (!isPlaying) return;
+      setTransportBusy(true);
+      try {
+        await webAudioListener.toggleLocalPlayPause();
+      } finally {
+        setTransportBusy(false);
+      }
+      return;
+    }
+
+    if (action === "skip" && !canSkipAndSeek) return;
+
     setTransportBusy(true);
     try {
       const res =
@@ -168,15 +195,31 @@ export function LiveDeck({
 
   const handleSeekCommit = (seconds: number) => {
     setIsDragging(false);
+    if (!canSkipAndSeek) return;
     usePlayerStore.getState().updatePlaybackState({ position: seconds });
     void api.seek(seconds);
   };
 
   const handleVolumeInput = (val: number) => {
+    if (isRadioOnlyControl && webAudioListener) {
+      if (webAudioListener.localMuted && val > 0) {
+        webAudioListener.toggleLocalMute();
+      }
+      webAudioListener.setLocalVolume(val);
+      return;
+    }
     setIsVolDragging(true);
     setDisplayVolume(val);
     sendVolumeThrottled(val);
     commitVolumeDebounced(val);
+  };
+
+  const handleMuteButton = () => {
+    if (isRadioOnlyControl && webAudioListener) {
+      webAudioListener.toggleLocalMute();
+      return;
+    }
+    handleVolumeInput(displayVolume === 0 ? 70 : 0);
   };
 
   const ledClass =
@@ -231,7 +274,9 @@ export function LiveDeck({
                 )}
                 <span>
                   {webAudioListener.isListening
-                    ? `收聽中 · ${Math.max(1, webAudioListener.listenerCount)}`
+                    ? webAudioListener.isLocalPaused
+                      ? "本機已暫停"
+                      : `收聽中 · ${Math.max(1, webAudioListener.listenerCount)}`
                     : webAudioListener.isConnecting
                       ? "連線中"
                       : "網頁收聽"}
@@ -274,7 +319,7 @@ export function LiveDeck({
         <div className="sona-turntable-wrap">
           <VinylSleeve
             track={track}
-            isPlaying={isPlaying && !isLoadingTrack}
+            isPlaying={vinylSpinning}
             interactive
             onClick={onEnterCinema}
             badgeText="STAGE · F"
@@ -372,10 +417,13 @@ export function LiveDeck({
             </span>
             {webAudioListener?.streamAvailable && (
               <span className="sona-chip is-hot">
-                {webAudioListener.mode === "both" ? "SYNC LIVE" : "WEB LIVE"}
-                {webAudioListener.listenerCount > 0
-                  ? ` · ${webAudioListener.listenerCount}`
-                  : ""}
+                {isLocalPaused
+                  ? "LIVE PAUSED"
+                  : `${webAudioListener.mode === "both" ? "SYNC LIVE" : "WEB LIVE"}${
+                      webAudioListener.listenerCount > 0
+                        ? ` · ${webAudioListener.listenerCount}`
+                        : ""
+                    }`}
               </span>
             )}
             {typeof telemetry?.bpm === "number" && telemetry.bpm > 0 && (
@@ -423,22 +471,27 @@ export function LiveDeck({
             <input
               ref={rangeRef}
               type="range"
-              aria-label="播放進度"
+              aria-label={canSkipAndSeek ? "播放進度" : "直播進度（唯讀）"}
               className="sona-rail-input"
               min={0}
               max={Math.max(1, Math.round(duration))}
               step={1}
-              disabled={!track || duration <= 0}
-              onMouseDown={() => setIsDragging(true)}
-              onTouchStart={() => setIsDragging(true)}
+              disabled={!track || duration <= 0 || !canSkipAndSeek}
+              onMouseDown={() => {
+                if (canSkipAndSeek) setIsDragging(true);
+              }}
+              onTouchStart={() => {
+                if (canSkipAndSeek) setIsDragging(true);
+              }}
               onChange={(e) => {
+                if (!canSkipAndSeek) return;
                 setDragPos(Number(e.target.value));
                 setIsDragging(true);
               }}
               onMouseUp={(e) => handleSeekCommit(Number(e.currentTarget.value))}
               onTouchEnd={(e) => handleSeekCommit(Number(e.currentTarget.value))}
               onKeyUp={(e) => {
-                if (e.key.startsWith("Arrow")) {
+                if (canSkipAndSeek && e.key.startsWith("Arrow")) {
                   handleSeekCommit(Number(e.currentTarget.value));
                 }
               }}
@@ -455,27 +508,74 @@ export function LiveDeck({
             <button
               type="button"
               className="sona-play-btn"
-              aria-label={isPlaying ? "暫停" : "播放"}
-              disabled={!hasMedia || !connected || transportBusy || isLoadingTrack}
+              aria-label={
+                isRadioOnlyControl
+                  ? isLocalPaused
+                    ? "回到直播"
+                    : "暫停本機收聽"
+                  : isPlaying
+                    ? "暫停"
+                    : "播放"
+              }
+              title={
+                isRadioOnlyControl
+                  ? isLocalPaused
+                    ? "重新同步回房間此刻正在播放的直播"
+                    : "僅暫停本機音訊（不影響房間主機音響）"
+                  : undefined
+              }
+              disabled={
+                !hasMedia ||
+                !connected ||
+                transportBusy ||
+                isLoadingTrack ||
+                (isRadioOnlyControl && !isPlaying)
+              }
               onClick={() => void runTransport("toggle")}
             >
               {isLoadingTrack ? (
                 <Loader2 size={15} className="animate-spin" />
+              ) : isRadioOnlyControl ? (
+                isLocalPaused || !isPlaying ? (
+                  <Play size={15} fill="currentColor" />
+                ) : (
+                  <Pause size={15} fill="currentColor" />
+                )
               ) : isPlaying ? (
                 <Pause size={15} fill="currentColor" />
               ) : (
                 <Play size={15} fill="currentColor" />
               )}
-              <span>{isPlaying ? "PAUSE" : "PLAY"}</span>
+              <span>
+                {isRadioOnlyControl
+                  ? isLocalPaused
+                    ? "LIVE"
+                    : isPlaying
+                      ? "PAUSE"
+                      : "STANDBY"
+                  : isPlaying
+                    ? "PAUSE"
+                    : "PLAY"}
+              </span>
             </button>
 
             <button
               type="button"
               className="sona-hw-btn"
               aria-label="下一首"
-              disabled={!hasMedia || !connected || transportBusy || isLoadingTrack}
+              disabled={
+                !hasMedia ||
+                !connected ||
+                transportBusy ||
+                isLoadingTrack ||
+                !canSkipAndSeek
+              }
               onClick={() => void runTransport("skip")}
-              title="下一首 (Shift + →)"
+              title={
+                canSkipAndSeek
+                  ? "下一首 (Shift + →)"
+                  : "獨立電台模式（僅收聽直播，不影響主機）"
+              }
             >
               <SkipForward size={16} />
             </button>
@@ -497,31 +597,47 @@ export function LiveDeck({
             <button
               type="button"
               className="sona-tool-btn h-7 w-7 shrink-0"
-              aria-label={displayVolume === 0 ? "恢復音量" : "靜音"}
-              onClick={() => handleVolumeInput(displayVolume === 0 ? 70 : 0)}
+              aria-label={
+                isRadioOnlyControl
+                  ? webAudioListener?.localMuted || effectiveVolume === 0
+                    ? "取消本機靜音"
+                    : "本機靜音"
+                  : displayVolume === 0
+                    ? "恢復音量"
+                    : "靜音"
+              }
+              title={isRadioOnlyControl ? "本機收聽音量（不影響主機）" : "主機音量"}
+              onClick={handleMuteButton}
             >
-              {displayVolume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              {effectiveVolume === 0 ? (
+                <VolumeX size={15} />
+              ) : (
+                <Volume2 size={15} />
+              )}
             </button>
             <div className="sona-vol-track">
               <div className="sona-vol-bg">
                 <div
                   className="sona-vol-fill"
-                  style={{ width: `${displayVolume}%` }}
+                  style={{ width: `${effectiveVolume}%` }}
                 />
               </div>
               <input
                 type="range"
-                aria-label="播放音量"
+                aria-label={isRadioOnlyControl ? "本機收聽音量" : "播放音量"}
                 className="sona-vol-input"
                 min={0}
                 max={100}
                 step={1}
-                value={displayVolume}
+                disabled={
+                  isRadioOnlyControl && !webAudioListener?.canAdjustLocalVolume
+                }
+                value={effectiveVolume}
                 onChange={(e) => handleVolumeInput(Number(e.target.value))}
               />
             </div>
             <span className="mono w-6 text-right text-[10.5px] text-[var(--ink-3)]">
-              {displayVolume}
+              {effectiveVolume}
             </span>
           </div>
         </div>

@@ -256,6 +256,7 @@ export interface WebAudioStatus {
   listenerCount: number;
   streamUrl: string;
   encoderAvailable: boolean;
+  decoupledDefault?: boolean;
 }
 
 export type RoomRole = "admin" | "dj" | "listener" | "agent";

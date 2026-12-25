@@ -244,6 +244,7 @@ function isSamePlaybackState(
     left.webAudio?.listenerCount === right.webAudio?.listenerCount &&
     left.webAudio?.streamUrl === right.webAudio?.streamUrl &&
     left.webAudio?.encoderAvailable === right.webAudio?.encoderAvailable &&
+    left.webAudio?.decoupledDefault === right.webAudio?.decoupledDefault &&
     left.playbackSettings.crossfadeEnabled ===
       right.playbackSettings.crossfadeEnabled &&
     left.playbackSettings.crossfadeDurationSeconds ===

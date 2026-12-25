@@ -8,7 +8,10 @@ import {
   computeEqualPowerFadeVolumes,
   computeSyncAdjustment,
   computeWebKitFineSnap,
+  MAX_PRECACHE_BYTES,
+  shouldPrecacheTrackByLength,
   updateAdaptiveSeekLead,
+  type WebAudioListenerHandle,
 } from "../src/hooks/useWebAudioListener";
 import { CratesPane } from "../src/sona/CratesPane";
 import { LiveDeck } from "../src/sona/LiveDeck";
@@ -102,14 +105,28 @@ test("LiveDeck transport pauses and plays via real API while keeping server stat
         webAudioListener={{
           streamAvailable: true,
           isListening: true,
+          isLocalPaused: false,
           isConnecting: false,
           localMuted: false,
+          localVolume: 100,
+          canAdjustLocalVolume: true,
+          decoupledMode: false,
+          allowDecoupledSkipSeek: false,
+          isRadioOnlyControl: false,
+          canSkipAndSeek: true,
+          preCachedTrackId: null,
           listenerCount: 2,
           mode: "both",
           errorMessage: null,
           toggleListening: vi.fn(),
           stopListening: vi.fn(),
+          pauseLocal: vi.fn(),
+          resumeLocal: vi.fn(),
+          toggleLocalPlayPause: vi.fn(),
           toggleLocalMute: vi.fn(),
+          setLocalVolume: vi.fn(),
+          setDecoupledMode: vi.fn(),
+          setAllowDecoupledSkipSeek: vi.fn(),
         }}
       />
     </ToastProvider>,
@@ -541,4 +558,115 @@ test("computeSyncAdjustment implements 3-zone Spotify-style clock phase lock (lo
   expect(fadeEnd.outgoingVolume).toBe(0);
   expect(fadeEnd.incomingVolume).toBe(1);
   expect(fadeEnd.done).toBe(true);
+
+  // Equal-power crossfade respects local master volume scaling (never blasts to 100%)
+  const fadeHalfVol = computeEqualPowerFadeVolumes(2000, 4000, 0.5);
+  expect(fadeHalfVol.outgoingVolume).toBeCloseTo(Math.SQRT1_2 * 0.5, 4);
+  expect(fadeHalfVol.incomingVolume).toBeCloseTo(Math.SQRT1_2 * 0.5, 4);
+
+  // RAM Blob pre-cache enforces 25 MB safety cap
+  expect(shouldPrecacheTrackByLength(String(4 * 1024 * 1024))).toBe(true);
+  expect(shouldPrecacheTrackByLength(String(MAX_PRECACHE_BYTES))).toBe(true);
+  expect(shouldPrecacheTrackByLength(String(MAX_PRECACHE_BYTES + 1))).toBe(false);
+});
+
+test("Apple Music Radio decoupled mode pauses/volumes locally without touching Host and locks skip/seek by default", async () => {
+  usePlayerStore.setState({ connectionStatus: "connected", isLoadingTrack: false });
+  usePlayerStore.getState().updatePlaybackState({
+    isPlaying: true,
+    currentTrack: {
+      videoId: "radio-1",
+      title: "Midnight Broadcast",
+      artist: "SONA FM",
+      duration: 210,
+    },
+    position: 45,
+    duration: 210,
+    volume: 65,
+  });
+
+  const hostPauseSpy = vi.spyOn(api, "pause").mockResolvedValue({ success: true });
+  const hostSkipSpy = vi.spyOn(api, "skip").mockResolvedValue({ success: true });
+  const hostVolSpy = vi.spyOn(api, "setVolume").mockResolvedValue({ success: true });
+  const toggleLocalSpy = vi.fn().mockResolvedValue(undefined);
+  const setLocalVolumeSpy = vi.fn();
+
+  const radioHandle: WebAudioListenerHandle = {
+    streamAvailable: true,
+    isListening: true,
+    isLocalPaused: false,
+    isConnecting: false,
+    localMuted: false,
+    localVolume: 80,
+    canAdjustLocalVolume: true,
+    decoupledMode: true,
+    allowDecoupledSkipSeek: false,
+    isRadioOnlyControl: true,
+    canSkipAndSeek: false,
+    preCachedTrackId: "next-1",
+    listenerCount: 3,
+    mode: "both",
+    errorMessage: null,
+    toggleListening: vi.fn(),
+    stopListening: vi.fn(),
+    pauseLocal: vi.fn(),
+    resumeLocal: vi.fn(),
+    toggleLocalPlayPause: toggleLocalSpy,
+    toggleLocalMute: vi.fn(),
+    setLocalVolume: setLocalVolumeSpy,
+    setDecoupledMode: vi.fn(),
+    setAllowDecoupledSkipSeek: vi.fn(),
+  };
+
+  const { rerender } = render(
+    <ToastProvider>
+      <LiveDeck
+        theme="carbon"
+        onToggleTheme={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onEnterCinema={vi.fn()}
+        onOpenQueue={vi.fn()}
+        onInspectEntity={vi.fn()}
+        webAudioListener={radioHandle}
+      />
+    </ToastProvider>,
+  );
+
+  // Clicking Pause pauses ONLY local web audio, NOT Host!
+  await userEvent.click(screen.getByRole("button", { name: "暫停本機收聽" }));
+  expect(toggleLocalSpy).toHaveBeenCalledTimes(1);
+  expect(hostPauseSpy).not.toHaveBeenCalled();
+
+  // Skip button & seek scrubber are locked (read-only live radio) by default
+  const skipBtn = screen.getByRole("button", { name: "下一首" }) as HTMLButtonElement;
+  expect(skipBtn.disabled).toBe(true);
+  expect(hostSkipSpy).not.toHaveBeenCalled();
+  const scrubber = screen.getByRole("slider", {
+    name: "直播進度（唯讀）",
+  }) as HTMLInputElement;
+  expect(scrubber.disabled).toBe(true);
+
+  // Adjusting volume updates local browser volume only, NOT Host!
+  const localVolSlider = screen.getByRole("slider", { name: "本機收聽音量" });
+  fireEvent.change(localVolSlider, { target: { value: "55" } });
+  expect(setLocalVolumeSpy).toHaveBeenCalledWith(55);
+  expect(hostVolSpy).not.toHaveBeenCalled();
+
+  // When locally paused, UI shows LIVE PAUSED chip and「回到直播」button
+  rerender(
+    <ToastProvider>
+      <LiveDeck
+        theme="carbon"
+        onToggleTheme={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onEnterCinema={vi.fn()}
+        onOpenQueue={vi.fn()}
+        onInspectEntity={vi.fn()}
+        webAudioListener={{ ...radioHandle, isLocalPaused: true }}
+      />
+    </ToastProvider>,
+  );
+  expect(screen.getByText("LIVE PAUSED")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "回到直播" }));
+  expect(toggleLocalSpy).toHaveBeenCalledTimes(2);
 });

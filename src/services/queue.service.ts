@@ -75,6 +75,7 @@ class QueueService {
   private currentPosition = 0;
   private currentDuration = 0;
   private isPaused = false;
+  private isLoadingTrack = false;
   private radioEnabled = false;
   private playbackSettings: PlaybackSettings = {
     ...DEFAULT_PLAYBACK_SETTINGS,
@@ -397,6 +398,7 @@ class QueueService {
     this.currentPosition = 0;
     this.currentDuration = 0;
     this.isPaused = false;
+    this.isLoadingTrack = false;
     this.broadcastQueueChange();
     this.broadcastState();
 
@@ -563,6 +565,7 @@ class QueueService {
       this.currentPosition = 0;
       this.currentDuration = 0;
       this.isPaused = false;
+      this.isLoadingTrack = false;
       getPlayerService().stop();
       this.broadcastState();
       return;
@@ -600,6 +603,7 @@ class QueueService {
     this.currentPosition = 0;
     this.currentDuration = nextTrack.duration;
     this.isPaused = false;
+    this.isLoadingTrack = !activatedPreloaded;
 
     if (activatedPreloaded) {
       this.currentStreamMeta =
@@ -667,6 +671,7 @@ class QueueService {
         });
         return;
       }
+      this.isLoadingTrack = false;
       this.resetRadioFailureState();
       const didSyncDuration = this.syncCurrentDurationFromPlayer();
       this.startBpmResolutionForCurrentTrack(nextTrack, streamResult.url);
@@ -674,9 +679,7 @@ class QueueService {
         source: streamResult.source,
       });
       this.broadcastState();
-      if (didSyncDuration) {
-        this.broadcastProgress({ force: true });
-      }
+      this.broadcastProgress({ force: true });
       this.broadcastTrackReady(nextTrack);
       void this.syncNextTrackPreload();
     } catch (playError) {
@@ -730,15 +733,14 @@ class QueueService {
           });
           return;
         }
+        this.isLoadingTrack = false;
         this.resetRadioFailureState();
-        const didSyncDuration = this.syncCurrentDurationFromPlayer();
+        this.syncCurrentDurationFromPlayer();
         log.info("Fallback playback started successfully via YouTube URL", {
           loudnessLkfs: fallbackLoudness,
         });
         this.broadcastState();
-        if (didSyncDuration) {
-          this.broadcastProgress({ force: true });
-        }
+        this.broadcastProgress({ force: true });
         this.broadcastTrackReady(nextTrack);
         void this.syncNextTrackPreload();
       } catch (fallbackError) {
@@ -768,6 +770,7 @@ class QueueService {
         if (nextTrack.radioGenerated) {
           this.markRadioTrackFailed(nextTrack.videoId);
           this.consecutiveRadioFailures += 1;
+          this.isLoadingTrack = false;
           this.currentTrack = null;
           this.currentTrackBpm = null;
           this.currentPosition = 0;
@@ -794,6 +797,7 @@ class QueueService {
 
         // 手動點播失敗：恢復佇列並通知點歌者
         this.queue.unshift(nextTrack);
+        this.isLoadingTrack = false;
         this.currentTrack = null;
         this.currentTrackBpm = null;
         this.currentPosition = 0;
@@ -1091,6 +1095,7 @@ class QueueService {
     this.currentPosition = 0;
     this.currentDuration = 0;
     this.isPaused = false;
+    this.isLoadingTrack = false;
 
     this.broadcastQueueChange();
     this.broadcastState();
@@ -1437,6 +1442,7 @@ class QueueService {
     this.currentPosition = 0;
     this.currentDuration = nextTrack.duration;
     this.isPaused = false;
+    this.isLoadingTrack = false;
     this.crossfadeStartedForTrackId = null;
     this.syncCurrentDurationFromPlayer();
     this.startBpmResolutionForCurrentTrack(nextTrack, this.currentStreamMeta?.url);
@@ -1462,6 +1468,7 @@ class QueueService {
     this.currentPosition = 0;
     this.currentDuration = 0;
     this.isPaused = false;
+    this.isLoadingTrack = false;
     this.radioEnabled = false;
     this.playbackSettings = {
       ...DEFAULT_PLAYBACK_SETTINGS,
@@ -1504,7 +1511,7 @@ class QueueService {
   }
 
   private getIsPlaying(): boolean {
-    return !this.isPaused && this.currentTrack !== null;
+    return !this.isPaused && !this.isLoadingTrack && this.currentTrack !== null;
   }
 
   private withOrigin(track: Track, origin: QueueOrigin): Track {

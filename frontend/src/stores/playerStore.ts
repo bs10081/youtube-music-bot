@@ -38,9 +38,14 @@ interface PlayerStore {
 }
 
 export function getLivePlaybackPosition(
-  state: Pick<PlayerStore, "playbackState" | "clockAnchorMs"> = usePlayerStore.getState(),
+  state: Pick<PlayerStore, "playbackState" | "clockAnchorMs"> & {
+    isLoadingTrack?: boolean;
+  } = usePlayerStore.getState(),
   nowPerfMs: number = typeof performance !== "undefined" ? performance.now() : Date.now(),
 ): number {
+  if (state.isLoadingTrack) {
+    return 0;
+  }
   const { position, duration, isPlaying } = state.playbackState;
   if (!isPlaying) {
     return position;
@@ -160,7 +165,7 @@ export const usePlayerStore = create<PlayerStore>((set) => ({
           set({ isLoadingTrack: false, loadingMessage: null });
         }
         loadingTimeoutId = null;
-      }, 10000);
+      }, 45000);
     }
   },
 

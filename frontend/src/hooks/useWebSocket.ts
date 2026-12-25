@@ -44,13 +44,18 @@ export const useWebSocket = () => {
     (message: WSMessage) => {
       switch (message.type) {
         case "playback_state": {
-          const previousState = usePlayerStore.getState().playbackState;
-          setPlaybackState(
-            mergePlaybackStateDuringTrackTransition(message.state, previousState),
+          const storeState = usePlayerStore.getState();
+          const mergedState = mergePlaybackStateDuringTrackTransition(
+            message.state,
+            storeState.playbackState,
           );
+          setPlaybackState(mergedState);
 
-          if (message.state.currentTrack === null && message.state.queue.length === 0) {
-            usePlayerStore.getState().setLoadingTrack(false);
+          if (
+            (message.state.currentTrack === null && message.state.queue.length === 0) ||
+            (mergedState.isPlaying && mergedState.position > 0)
+          ) {
+            clearLoadingIfTrackMatches(mergedState.currentTrack?.videoId ?? null);
           }
           break;
         }
@@ -82,6 +87,7 @@ export const useWebSocket = () => {
           break;
 
         case "track_ready":
+          clearLoadingIfTrackMatches(message.track.videoId);
           if (
             usePlayerStore.getState().playbackState.currentTrack?.videoId ===
             message.track.videoId

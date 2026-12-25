@@ -605,4 +605,67 @@ describe("Loudness Balance 100x + Radio Engine 2.0", () => {
     expect(finalState.currentTrack?.videoId).toBe("fresh-2");
     expect(finalState.isPlaying).toBe(true);
   });
+
+  test("Loading track reports isPlaying: false until playback is confirmed, and unconfirmed mpv pause:false is suppressed", async () => {
+    const queueService = getQueueService();
+    const playerService = getPlayerService();
+    const musicService = getMusicService();
+
+    // 1. PlayerService suppresses premature pause:false before session.ready === true
+    let pauseEvents = 0;
+    playerService.onEvent((evt) => {
+      if (evt.paused !== undefined) pauseEvents += 1;
+    });
+    const internal = playerService as unknown as {
+      activeSession: Record<string, unknown> | null;
+      handlePropertyChange: (
+        session: Record<string, unknown>,
+        msg: { name: string; data: number | boolean },
+      ) => void;
+    };
+    const loadingSession = {
+      id: 301,
+      purpose: "active",
+      ready: false,
+      eofHandled: false,
+      confirmation: null,
+    };
+    internal.activeSession = loadingSession;
+    internal.handlePropertyChange(loadingSession, { name: "pause", data: false });
+    expect(pauseEvents).toBe(0);
+
+    // 2. QueueService reports isPlaying: false during async getStreamUrl / playUrl, then flips to true on confirm
+    let resolvePlay!: () => void;
+    stubMethod(playerService, "isCurrentlyPlaying", () => false);
+    stubMethod(playerService, "stop", () => {});
+    stubMethod(playerService, "playUrl", async () => {
+      return new Promise<void>((resolve) => {
+        resolvePlay = resolve;
+      });
+    });
+    stubMethod(musicService, "getStreamUrl", async (videoId: string) => ({
+      url: `https://stream/${videoId}`,
+      source: "yt-dlp" as const,
+      loudnessLkfs: -10,
+    }));
+    stubMethod(musicService, "getLyrics", async () => []);
+
+    const addPromise = queueService.addToQueue({
+      videoId: "loading-check-1",
+      title: "Loading Check",
+      artist: "Artist",
+      duration: 180,
+    });
+    await new Promise((r) => setTimeout(r, 15));
+
+    // While mpv has NOT confirmed audio yet, server MUST report isPlaying: false (never fake-advancing!)
+    expect(queueService.getState().currentTrack?.videoId).toBe("loading-check-1");
+    expect(queueService.getState().isPlaying).toBe(false);
+    expect(queueService.getState().position).toBe(0);
+
+    // Once mpv confirms audio start, isPlaying flips to true
+    resolvePlay();
+    await addPromise;
+    expect(queueService.getState().isPlaying).toBe(true);
+  });
 });

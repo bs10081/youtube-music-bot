@@ -14,6 +14,7 @@ export function CinemaStage({
 }) {
   const track = usePlayerStore((s) => s.playbackState.currentTrack);
   const isPlaying = usePlayerStore((s) => s.playbackState.isPlaying);
+  const isLoadingTrack = usePlayerStore((s) => s.isLoadingTrack);
   const duration = usePlayerStore((s) => s.playbackState.duration);
   const [idleCursor, setIdleCursor] = useState(false);
   const beamRef = useRef<HTMLDivElement>(null);
@@ -54,13 +55,13 @@ export function CinemaStage({
       if (timeRef.current) {
         timeRef.current.textContent = `${formatTime(pos)} / ${formatTime(dur)}`;
       }
-      if (state.playbackState.isPlaying) {
+      if (state.playbackState.isPlaying && !state.isLoadingTrack) {
         rafId = requestAnimationFrame(tick);
       }
     };
     tick();
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, duration, track?.videoId]);
+  }, [isPlaying, isLoadingTrack, duration, track?.videoId]);
 
   return (
     <div
@@ -91,7 +92,7 @@ export function CinemaStage({
             <div className="sona-cinema-vinyl-slot">
               <VinylSleeve
                 track={track}
-                isPlaying={isPlaying}
+                isPlaying={isPlaying && !isLoadingTrack}
                 className="sona-cinema-vinyl"
               />
             </div>

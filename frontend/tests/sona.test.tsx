@@ -9,7 +9,7 @@ import { QueuePane } from "../src/sona/QueuePane";
 import { SearchPane } from "../src/sona/SearchPane";
 import { useDiscoverStore } from "../src/stores/discoverStore";
 import { useLibraryStore } from "../src/stores/libraryStore";
-import { usePlayerStore } from "../src/stores/playerStore";
+import { getLivePlaybackPosition, usePlayerStore } from "../src/stores/playerStore";
 import { api } from "../src/services/api";
 import { ToastProvider } from "../src/components/ui/toast";
 
@@ -307,4 +307,37 @@ test("SearchPane & CratesPane let users click any artist name (even without arti
     id: undefined,
     name: "Sabrina 胡恂舞",
   });
+});
+
+test("getLivePlaybackPosition stays frozen at 0 while isLoadingTrack is true (no fake progress jump-back)", () => {
+  const baseState = usePlayerStore.getState().playbackState;
+  const fakeAdvancing = getLivePlaybackPosition(
+    {
+      isLoadingTrack: true,
+      clockAnchorMs: 1000,
+      playbackState: {
+        ...baseState,
+        isPlaying: true,
+        position: 0,
+        duration: 200,
+      },
+    },
+    7500, // 6.5 seconds later while still loading
+  );
+  expect(fakeAdvancing).toBe(0);
+
+  const realAdvancing = getLivePlaybackPosition(
+    {
+      isLoadingTrack: false,
+      clockAnchorMs: 1000,
+      playbackState: {
+        ...baseState,
+        isPlaying: true,
+        position: 0.25,
+        duration: 200,
+      },
+    },
+    3000, // 2 seconds after real playback confirmed
+  );
+  expect(realAdvancing).toBeCloseTo(2.25, 2);
 });

@@ -114,13 +114,13 @@ export function LiveDeck({
         elapsedRef.current.textContent = formatTime(pos);
       }
 
-      if (state.playbackState.isPlaying && !isDragging) {
+      if (state.playbackState.isPlaying && !state.isLoadingTrack && !isDragging) {
         rafId = requestAnimationFrame(tick);
       }
     };
     tick();
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, duration, track?.videoId, isDragging, dragPos]);
+  }, [isPlaying, isLoadingTrack, duration, track?.videoId, isDragging, dragPos]);
 
   const connected = connectionStatus === "connected";
   const hasMedia = Boolean(track || queue.length > 0);
@@ -241,7 +241,7 @@ export function LiveDeck({
         <div className="sona-turntable-wrap">
           <VinylSleeve
             track={track}
-            isPlaying={isPlaying}
+            isPlaying={isPlaying && !isLoadingTrack}
             interactive
             onClick={onEnterCinema}
             badgeText="STAGE · F"

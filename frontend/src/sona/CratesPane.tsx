@@ -342,7 +342,7 @@ export function CratesPane({
         </div>
       </div>
 
-      {/* Full-Bleed Cinema Poster Hero Banner */}
+      {/* Responsive Hero Banner: Swiss Split Card on Desktop, Full-Bleed Cinema Poster on Mobile */}
       {featured && (
         <section className="sona-editorial-banner" aria-label="精選推薦">
           {featured.thumbnail && (
@@ -377,7 +377,7 @@ export function CratesPane({
                   {" — "}
                   <button
                     type="button"
-                    className="sona-link-inline text-inherit underline decoration-white/35 underline-offset-4 hover:text-white"
+                    className="sona-link-inline sona-editorial-artist-link"
                     onClick={() =>
                       onInspectEntity({
                         kind: "artist",
@@ -398,7 +398,7 @@ export function CratesPane({
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                className="sona-editorial-btn-primary"
+                className="sona-btn-solid sona-editorial-btn-primary"
                 disabled={heroBusy || !connected}
                 onClick={() => void playFeatured(false)}
               >
@@ -412,7 +412,7 @@ export function CratesPane({
               {featured.kind === "track" && (
                 <button
                   type="button"
-                  className="sona-editorial-btn-glass"
+                  className="sona-btn-outline sona-editorial-btn-glass"
                   disabled={heroBusy || !connected}
                   onClick={() => void playFeatured(true)}
                 >
@@ -421,6 +421,19 @@ export function CratesPane({
                 </button>
               )}
             </div>
+          </div>
+
+          <div className="sona-editorial-cover">
+            {featured.thumbnail && (
+              <img
+                src={getOptimizedThumbnail(
+                  featured.thumbnail,
+                  ThumbnailQuality.HIGH,
+                )}
+                alt={featured.title}
+                decoding="async"
+              />
+            )}
           </div>
         </section>
       )}

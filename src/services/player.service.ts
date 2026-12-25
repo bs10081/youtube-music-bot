@@ -731,11 +731,14 @@ class PlayerService {
       return;
     }
 
-    // 尚未確認成功出聲的 session（含剛因 end-file error 清除 confirmation 的載入失敗會話）
-    // 絕不可將殘留的 eof-reached / idle-active 轉發成假 EOF，避免併發觸發重複 playNext()
+    // 尚未確認成功出聲的 session（含剛連線 IPC 的初始 pause:false 與載入失敗的 end-file error）
+    // 絕不可將殘留的 pause / eof-reached / idle-active 轉發給 QueueService，
+    // 否則會在實際出聲前誤報 isPlaying: true（造成假進度條亂跑再跳回 0）或觸發假 EOF。
     if (
       !session.ready &&
-      (message.name === "eof-reached" || message.name === "idle-active")
+      (message.name === "pause" ||
+        message.name === "eof-reached" ||
+        message.name === "idle-active")
     ) {
       return;
     }

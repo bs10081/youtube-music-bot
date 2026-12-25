@@ -1310,6 +1310,7 @@ class MusicService {
   >();
   private fastPathConsecutiveFailures = 0;
   private fastPathDisabledUntil = 0;
+  private fastPathBreakerRestored = false;
 
   async search(query: string, limit: number = 20): Promise<SearchResult[]> {
     const normalizedQuery = query.trim();
@@ -2019,10 +2020,22 @@ class MusicService {
     }
   }
 
+  invalidateStreamUrl(videoId: string): void {
+    const normalized = videoId?.trim();
+    if (!normalized) return;
+    this.streamUrlCache.delete(normalized);
+    try {
+      getAppCacheStore().delete("stream_url", normalized);
+    } catch {
+      // Ignore cache delete errors
+    }
+    log.info("Invalidated cached stream URL", { videoId: normalized });
+  }
+
   /**
    * 獲取直接串流 URL（三層混合抽流架構）
    * - L0: 記憶體 + SQLite 持久快取（依簽章 URL 實際 expire 動態設 TTL，最長 ~5.5 小時）
-   * - L1: InnerTube /player 直連快速路徑（~96ms，含 YouTube 預計算 LUFS 響度，附自動熔斷）
+   * - L1: InnerTube /player 直連快速路徑（~96ms，含 YouTube 預計算 LUFS 響度，附跨重啟熔斷）
    * - L2: yt-dlp --js-runtimes bun 權威備援（支援所有需 EJS / cookies 的影片）
    */
   async getStreamUrl(videoId: string): Promise<StreamUrlResult> {
@@ -2044,18 +2057,33 @@ class MusicService {
       now,
     );
     if (persistentEntry) {
-      setBoundedMap(
-        this.streamUrlCache,
+      // 冷啟動磁碟命中先做 ~80ms 輕量探測，避免部署前殘留的過期/403 舊 URL 讓 mpv 白卡 18 秒
+      const diskUrlAlive =
+        process.env.NODE_ENV === "test"
+          ? true
+          : await this.probeDirectStreamReachable(persistentEntry.value.url);
+
+      if (diskUrlAlive) {
+        const cachedResult: StreamUrlResult = {
+          ...persistentEntry.value,
+          cached: true,
+        };
+        setBoundedMap(
+          this.streamUrlCache,
+          videoId,
+          {
+            result: cachedResult,
+            expiresAt: persistentEntry.expiresAt,
+          },
+          STREAM_CACHE_MAX_ENTRIES,
+        );
+        return { ...cachedResult };
+      }
+
+      log.warn("Evicting unreachable persisted stream URL from cold disk cache", {
         videoId,
-        {
-          result: persistentEntry.value,
-          expiresAt: persistentEntry.expiresAt,
-        },
-        STREAM_CACHE_MAX_ENTRIES,
-      );
-      return {
-        ...persistentEntry.value,
-      };
+      });
+      this.invalidateStreamUrl(videoId);
     }
 
     const inFlight = this.streamUrlInFlight.get(videoId);
@@ -2093,6 +2121,29 @@ class MusicService {
     }
     if (!YOUTUBE_VIDEO_ID_PATTERN.test(videoId)) {
       return false;
+    }
+    if (!this.fastPathBreakerRestored && process.env.NODE_ENV !== "test") {
+      this.fastPathBreakerRestored = true;
+      try {
+        const saved = getAppCacheStore().get<{ disabledUntil: number }>(
+          "stream_url",
+          "__innertube_breaker__",
+        );
+        if (
+          saved?.value?.disabledUntil &&
+          saved.value.disabledUntil > this.fastPathDisabledUntil
+        ) {
+          this.fastPathDisabledUntil = saved.value.disabledUntil;
+          log.info("Restored persisted InnerTube circuit breaker; routing directly to yt-dlp", {
+            remainingSeconds: Math.max(
+              0,
+              Math.round((this.fastPathDisabledUntil - Date.now()) / 1000),
+            ),
+          });
+        }
+      } catch {
+        // Ignore cache read error
+      }
     }
     if (Date.now() < this.fastPathDisabledUntil) {
       return false;
@@ -2227,6 +2278,18 @@ class MusicService {
     this.fastPathConsecutiveFailures += 1;
     if (this.fastPathConsecutiveFailures >= INNERTUBE_FASTPATH_MAX_FAILURES) {
       this.fastPathDisabledUntil = Date.now() + INNERTUBE_FASTPATH_COOLDOWN_MS;
+      if (process.env.NODE_ENV !== "test") {
+        try {
+          getAppCacheStore().set(
+            "stream_url",
+            "__innertube_breaker__",
+            { disabledUntil: this.fastPathDisabledUntil },
+            { expiresAt: this.fastPathDisabledUntil },
+          );
+        } catch {
+          // Ignore cache write error
+        }
+      }
       log.warn("InnerTube fast-path circuit breaker opened; routing directly to yt-dlp", {
         cooldownMinutes: INNERTUBE_FASTPATH_COOLDOWN_MS / 60_000,
       });

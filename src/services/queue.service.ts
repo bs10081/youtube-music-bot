@@ -649,7 +649,7 @@ class QueueService {
       log.info("Fetching direct stream URL for playback", {
         videoId: nextTrack.videoId,
       });
-      const streamResult = await getMusicService().getStreamUrl(nextTrack.videoId);
+      let streamResult = await getMusicService().getStreamUrl(nextTrack.videoId);
       if (epoch !== this.playNextEpoch) {
         log.debug("Discarding stale playNext after getStreamUrl", {
           epoch,
@@ -666,10 +666,35 @@ class QueueService {
       });
       this.currentStreamMeta = streamResult;
       this.currentAudioSource = streamResult.source;
-      await player.playUrl(streamResult.url, {
-        trackId: nextTrack.videoId,
-        loudnessLkfs: streamResult.loudnessLkfs,
-      });
+      try {
+        await player.playUrl(streamResult.url, {
+          trackId: nextTrack.videoId,
+          loudnessLkfs: streamResult.loudnessLkfs,
+        });
+      } catch (firstPlayError) {
+        // 失效舊快取 URL；若剛才用的是快取 URL，直接重新抽一次最新直連 URL 再試一次，避免走慢速 fallback
+        getMusicService().invalidateStreamUrl(nextTrack.videoId);
+        if (!streamResult.cached || epoch !== this.playNextEpoch) {
+          throw firstPlayError;
+        }
+        log.warn("Cached direct stream URL failed; re-extracting fresh URL", {
+          videoId: nextTrack.videoId,
+          error:
+            firstPlayError instanceof Error
+              ? firstPlayError.message
+              : String(firstPlayError),
+        });
+        streamResult = await getMusicService().getStreamUrl(nextTrack.videoId);
+        if (epoch !== this.playNextEpoch) {
+          return;
+        }
+        this.currentStreamMeta = streamResult;
+        this.currentAudioSource = streamResult.source;
+        await player.playUrl(streamResult.url, {
+          trackId: nextTrack.videoId,
+          loudnessLkfs: streamResult.loudnessLkfs,
+        });
+      }
       if (epoch !== this.playNextEpoch) {
         log.debug("Discarding stale playNext after playUrl", {
           epoch,
@@ -825,6 +850,14 @@ class QueueService {
    */
   play(): void {
     if (!this.currentTrack) {
+      if (this.queue.length > 0 || this.radioEnabled) {
+        log.info("Starting playback from idle queue/radio on play request", {
+          queueLength: this.queue.length,
+          radioEnabled: this.radioEnabled,
+        });
+        void this.playNext();
+        return;
+      }
       log.debug("Ignoring play request without an active track");
       return;
     }
@@ -1296,6 +1329,11 @@ class QueueService {
   private async syncNextTrackPreload(
     options: { force?: boolean } = {},
   ): Promise<boolean> {
+    // 第一首歌仍在冷啟動載入時，延後下一首背景預載，避免在樹莓派 3B 搶佔 yt-dlp / CPU 資源
+    if (this.isLoadingTrack) {
+      return false;
+    }
+
     const nextTrack = this.queue[0] ?? null;
     const player = getPlayerService();
 

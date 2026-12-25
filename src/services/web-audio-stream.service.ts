@@ -12,7 +12,7 @@ export const MIXER_FRAME_BYTES =
   (MIXER_SAMPLE_RATE * MIXER_CHANNELS * MIXER_BYTES_PER_SAMPLE * MIXER_TICK_MS) /
   1000; // 3840 bytes per 20ms frame
 
-const MAX_INPUT_BUFFER_BYTES = MIXER_FRAME_BYTES * 25; // 500ms cap per mpv deck
+const MAX_INPUT_BUFFER_BYTES = MIXER_FRAME_BYTES * 150; // 3s cap absorbs mpv initial PCM burst without dropping intro notes
 const ENCODER_IDLE_GRACE_MS = 5_000;
 const MODE_CACHE_KEY = "global";
 const MODE_CACHE_TTL_MS = 365 * 24 * 60 * 60 * 1000;
@@ -588,6 +588,14 @@ class WebAudioStreamService {
       "-hide_banner",
       "-loglevel",
       "error",
+      "-fflags",
+      "nobuffer",
+      "-flags",
+      "low_delay",
+      "-probesize",
+      "32",
+      "-analyzeduration",
+      "0",
       "-f",
       "s16le",
       "-ar",
@@ -601,6 +609,10 @@ class WebAudioStreamService {
       "-b:a",
       bitrate,
       "-reservoir",
+      "0",
+      "-id3v2_version",
+      "0",
+      "-write_xing",
       "0",
       "-flush_packets",
       "1",

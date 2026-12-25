@@ -69,6 +69,7 @@ const MAX_STATIC_GAIN_DB = 6;
 const VOLUME_NORMALIZATION_FILTER =
   "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000";
 const PEAK_SAFETY_LIMITER_FILTER = "alimiter=limit=0.95";
+const PCM_BUS_REALTIME_FILTER = "lavfi=[arealtime=limit=0.5]";
 
 export function computeStaticLoudnessGainDb(
   loudnessLkfs: number | null | undefined,
@@ -384,12 +385,28 @@ class PlayerService {
     return session.targetVolume;
   }
 
+  private buildSessionAudioFilter(
+    session: PlayerSession,
+    normFilter: string | null,
+  ): string | null {
+    const activeNorm = this.volumeNormalizationEnabled ? normFilter : null;
+    if (!session.usingPcmBus) {
+      return activeNorm;
+    }
+    // mpv --ao=pcm runs unthrottled by default; lavfi=[arealtime=limit=0.5] paces PCM to exact 1.00x
+    // without blocking IPC, and resets cleanly on pause/seek (>0.5s gap) with zero catch-up burst.
+    return activeNorm
+      ? `${PCM_BUS_REALTIME_FILTER},${activeNorm}`
+      : PCM_BUS_REALTIME_FILTER;
+  }
+
   private buildMpvArgs(
     session: PlayerSession,
     options: { volume: number; startPaused: boolean; startSeconds?: number },
   ): string[] {
     const norm = buildNormalizationAudioFilter(session.loudnessLkfs);
     session.appliedGainDb = this.volumeNormalizationEnabled ? norm.gainDb : null;
+    const sessionAf = this.buildSessionAudioFilter(session, norm.filter);
     const startSec =
       typeof options.startSeconds === "number" &&
       Number.isFinite(options.startSeconds) &&
@@ -410,9 +427,7 @@ class PlayerService {
       "--gapless-audio=yes",
       ...(startSec !== null ? [`--start=${startSec}`] : []),
       ...(options.startPaused ? ["--pause=yes"] : []),
-      ...(this.volumeNormalizationEnabled && norm.filter
-        ? [`--af=${norm.filter}`]
-        : []),
+      ...(sessionAf ? [`--af=${sessionAf}`] : []),
       ...this.getAudioArgs(session.pcmFifoPath),
     ];
 
@@ -1305,7 +1320,12 @@ class PlayerService {
 
     if (!this.volumeNormalizationEnabled) {
       session.appliedGainDb = null;
-      this.sendIpcCommand(session, ["af", "clr", ""]);
+      const sessionAf = this.buildSessionAudioFilter(session, null);
+      if (sessionAf) {
+        this.sendIpcCommand(session, ["af", "set", sessionAf]);
+      } else {
+        this.sendIpcCommand(session, ["af", "clr", ""]);
+      }
       if (volumeChanged && (session !== this.activeSession || !this.crossfadeTimer)) {
         this.setSessionVolume(session, nextTarget);
       }
@@ -1314,8 +1334,9 @@ class PlayerService {
 
     const norm = buildNormalizationAudioFilter(session.loudnessLkfs);
     session.appliedGainDb = norm.gainDb;
-    if (norm.filter) {
-      this.sendIpcCommand(session, ["af", "set", norm.filter]);
+    const sessionAf = this.buildSessionAudioFilter(session, norm.filter);
+    if (sessionAf) {
+      this.sendIpcCommand(session, ["af", "set", sessionAf]);
     } else {
       this.sendIpcCommand(session, ["af", "clr", ""]);
     }

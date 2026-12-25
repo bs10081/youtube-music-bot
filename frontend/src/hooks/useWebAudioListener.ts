@@ -21,21 +21,41 @@ export type SyncAdjustment =
   | { kind: "elastic"; playbackRate: number }
   | { kind: "seek"; seekTo: number };
 
-const LOCK_THRESHOLD_SEC = 0.08;
-const ELASTIC_MAX_DRIFT_SEC = 0.6;
+const LOCK_THRESHOLD_SEC = 0.1;
+const ELASTIC_MAX_DRIFT_SEC = 0.65;
+const WEBKIT_HARD_SEEK_DRIFT_SEC = 1.2;
 const SEEK_LEAD_SEC = 0.05;
-const SYNC_INTERVAL_MS = 400;
+const SYNC_INTERVAL_MS = 1000;
 const CLOCK_RECALIBRATE_INTERVAL_MS = 5 * 60 * 1000;
 
 /**
+ * Safari / WebKit (iOS + macOS) uses CoreAudio AVPlayer under <audio>, which flushes and
+ * restarts its time-pitch audio graph on every playbackRate change (causing audible dropouts).
+ */
+export function isWebKitBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  const isAppleMobile = /iPhone|iPad|iPod/i.test(ua);
+  const isSafari =
+    /Safari/i.test(ua) &&
+    !/Chrome|Chromium|CriOS|Edg|EdgiOS|OPR|FxiOS|Firefox/i.test(ua);
+  return isAppleMobile || isSafari;
+}
+
+/**
  * Pure 3-zone phase-lock drift controller (Spotify Jam / Sonos / SharePlay model):
- * - |drift| < 80ms: locked at 1.00x (imperceptible)
- * - 80ms <= |drift| <= 600ms: pitch-preserving elastic glide (0.94x - 1.06x)
- * - |drift| > 600ms: instant HTTP 206 Range seek to live room edge
+ * - Chrome/Firefox:
+ *   - |drift| < 100ms: locked at 1.00x
+ *   - 100ms <= |drift| <= 650ms: quantized pitch-preserving elastic glide (0.95x - 1.05x)
+ *   - |drift| > 650ms: instant HTTP 206 Range seek
+ * - Safari / WebKit (iOS + macOS):
+ *   - NEVER mutates playbackRate (always 1.00x to prevent CoreAudio AVPlayer audio dropouts)
+ *   - Syncs on track start/seek and only hard-seeks if drift exceeds 1.20s
  */
 export function computeSyncAdjustment(
   audioCurrentTime: number,
   targetPosition: number,
+  options?: { webKit?: boolean },
 ): SyncAdjustment {
   if (
     !Number.isFinite(audioCurrentTime) ||
@@ -48,13 +68,25 @@ export function computeSyncAdjustment(
   const drift = audioCurrentTime - targetPosition;
   const absDrift = Math.abs(drift);
 
+  if (options?.webKit) {
+    if (absDrift > WEBKIT_HARD_SEEK_DRIFT_SEC) {
+      return {
+        kind: "seek",
+        seekTo: Math.max(0, targetPosition + SEEK_LEAD_SEC),
+      };
+    }
+    return { kind: "locked", playbackRate: 1 };
+  }
+
   if (absDrift < LOCK_THRESHOLD_SEC) {
     return { kind: "locked", playbackRate: 1 };
   }
 
   if (absDrift <= ELASTIC_MAX_DRIFT_SEC) {
-    const rawRate = 1.0 - drift * 0.3;
-    const clampedRate = Math.max(0.94, Math.min(1.06, Math.round(rawRate * 1000) / 1000));
+    const rawRate = 1.0 - drift * 0.25;
+    // Quantize to 0.01 steps to avoid unnecessary audio-graph churn
+    const quantized = Math.round(rawRate * 100) / 100;
+    const clampedRate = Math.max(0.95, Math.min(1.05, quantized));
     return { kind: "elastic", playbackRate: clampedRate };
   }
 
@@ -426,9 +458,12 @@ export function useWebAudioListener(options?: {
       .catch(() => {});
   }, [isListening, preloadedTrackId]);
 
-  // 400ms Phase-Lock Drift Controller (keeps iPhone within ±50-80ms of Host speakers!)
+  // Phase-Lock Drift Controller (1s cadence; WebKit-safe zero-playbackRate-churn on iOS/macOS Safari)
   useEffect(() => {
     if (!isListening) return;
+    const webKit = isWebKitBrowser();
+    const seekCooldownMs = webKit ? 6000 : 2000;
+
     const timer = setInterval(() => {
       const audio = audioRef.current;
       const store = usePlayerStore.getState();
@@ -439,26 +474,29 @@ export function useWebAudioListener(options?: {
         !store.playbackState.isPlaying ||
         store.isLoadingTrack ||
         audio.paused ||
-        audio.readyState < 2
+        audio.seeking ||
+        audio.readyState < 3
       ) {
         return;
       }
 
       const targetPos = computeAuthoritativeTargetPosition();
-      const adj = computeSyncAdjustment(audio.currentTime, targetPos);
+      const adj = computeSyncAdjustment(audio.currentTime, targetPos, {
+        webKit,
+      });
 
       if (adj.kind === "locked") {
         if (audio.playbackRate !== 1.0) {
           audio.playbackRate = 1.0;
         }
       } else if (adj.kind === "elastic") {
-        if (Math.abs(audio.playbackRate - adj.playbackRate) > 0.005) {
+        if (Math.abs(audio.playbackRate - adj.playbackRate) >= 0.01) {
           audio.playbackRate = adj.playbackRate;
         }
       } else if (adj.kind === "seek") {
         // Avoid rapid seek loops while buffering
         const now = performance.now();
-        if (now - lastSeekAtRef.current < 1500) {
+        if (now - lastSeekAtRef.current < seekCooldownMs) {
           return;
         }
         if (
@@ -466,7 +504,9 @@ export function useWebAudioListener(options?: {
           adj.seekTo < Math.max(0, audio.duration - 0.5)
         ) {
           try {
-            audio.playbackRate = 1.0;
+            if (audio.playbackRate !== 1.0) {
+              audio.playbackRate = 1.0;
+            }
             audio.currentTime = adj.seekTo;
             lastSeekAtRef.current = now;
           } catch {

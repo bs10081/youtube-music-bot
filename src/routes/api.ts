@@ -2044,13 +2044,35 @@ api.get("/audio/track/:videoId", async (c) => {
     responseHeaders.set("Cache-Control", "private, max-age=600");
     responseHeaders.set("X-Content-Type-Options", "nosniff");
 
-    const contentLength = upstream.headers.get("content-length");
-    if (contentLength) {
-      responseHeaders.set("Content-Length", contentLength);
-    }
     const contentRange = upstream.headers.get("content-range");
     if (contentRange) {
       responseHeaders.set("Content-Range", contentRange);
+    }
+
+    let exactLength = Number.parseInt(
+      upstream.headers.get("content-length") || "",
+      10,
+    );
+    if (!Number.isFinite(exactLength) && contentRange) {
+      const m = contentRange.match(/^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i);
+      if (m) {
+        exactLength = Number(m[2]) - Number(m[1]) + 1;
+      }
+    }
+
+    // For Safari AVPlayer small Range probes (<= 512KB, e.g. bytes=0-1 or moov atom),
+    // return a concrete ArrayBuffer so Bun emits exact Content-Length instead of Transfer-Encoding: chunked.
+    if (Number.isFinite(exactLength) && exactLength > 0 && exactLength <= 512 * 1024) {
+      const buf = await upstream.arrayBuffer();
+      responseHeaders.set("Content-Length", String(buf.byteLength));
+      return new Response(buf, {
+        status: upstream.status,
+        headers: responseHeaders,
+      });
+    }
+
+    if (Number.isFinite(exactLength) && exactLength > 0) {
+      responseHeaders.set("Content-Length", String(exactLength));
     }
 
     return new Response(upstream.body, {

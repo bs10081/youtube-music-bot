@@ -443,10 +443,20 @@ test("computeSyncAdjustment implements 3-zone Spotify-style clock phase lock (lo
     expect(slowDown.playbackRate).toBeGreaterThanOrEqual(0.94);
   }
 
-  // Zone 3: > 600ms off -> instant Range seek with small lead
+  // Zone 3: > 650ms off -> instant Range seek with small lead
   const hardSeek = computeSyncAdjustment(5.0, 20.0);
   expect(hardSeek.kind).toBe("seek");
   if (hardSeek.kind === "seek") {
     expect(hardSeek.seekTo).toBeCloseTo(20.05, 2);
   }
+
+  // Safari / WebKit mode: NEVER mutates playbackRate (prevents CoreAudio AVPlayer dropouts)
+  expect(computeSyncAdjustment(9.5, 10.0, { webKit: true })).toEqual({
+    kind: "locked",
+    playbackRate: 1,
+  });
+  expect(computeSyncAdjustment(8.5, 10.0, { webKit: true })).toEqual({
+    kind: "seek",
+    seekTo: 10.05,
+  });
 });

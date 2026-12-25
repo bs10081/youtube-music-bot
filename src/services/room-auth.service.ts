@@ -25,6 +25,7 @@ export interface RoomAuthSession {
 
 export interface RoomShareBundle {
   authEnabled: boolean;
+  roomPasscode: string | null;
   djToken: string;
   listenerToken: string;
   agentKey: string;
@@ -246,6 +247,11 @@ class RoomAuthService {
     );
   }
 
+  getEffectiveRoomPasscode(): string | null {
+    const raw = process.env.ROOM_PASSCODE?.trim();
+    return raw && raw.length > 0 ? raw : null;
+  }
+
   resolveRoleFromToken(token: string | null | undefined): RoomRole | null {
     const trimmed = token?.trim();
     if (!trimmed) return null;
@@ -257,6 +263,13 @@ class RoomAuthService {
       return "agent";
     }
     if (safeTokenEquals(trimmed, this.state.djToken)) {
+      return "dj";
+    }
+    const roomPasscode = this.getEffectiveRoomPasscode();
+    if (
+      roomPasscode &&
+      safeTokenEquals(trimmed.toLowerCase(), roomPasscode.toLowerCase())
+    ) {
       return "dj";
     }
     if (safeTokenEquals(trimmed, this.state.listenerToken)) {
@@ -308,6 +321,7 @@ class RoomAuthService {
   getShareBundle(): RoomShareBundle {
     return {
       authEnabled: isRoomAuthEnabled(),
+      roomPasscode: this.getEffectiveRoomPasscode(),
       djToken: this.state.djToken,
       listenerToken: this.state.listenerToken,
       agentKey: this.getEffectiveAgentKey(),

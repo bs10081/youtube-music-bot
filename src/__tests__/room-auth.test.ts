@@ -11,6 +11,7 @@ describe("RoomAuthService & Capability Sharing", () => {
   const originalEnv = {
     ROOM_AUTH_ENABLED: process.env.ROOM_AUTH_ENABLED,
     ROOM_ADMIN_KEY: process.env.ROOM_ADMIN_KEY,
+    ROOM_PASSCODE: process.env.ROOM_PASSCODE,
     AGENT_API_TOKEN: process.env.AGENT_API_TOKEN,
     AGENT_JOIN_CODE: process.env.AGENT_JOIN_CODE,
   };
@@ -18,6 +19,7 @@ describe("RoomAuthService & Capability Sharing", () => {
   afterEach(() => {
     process.env.ROOM_AUTH_ENABLED = originalEnv.ROOM_AUTH_ENABLED;
     process.env.ROOM_ADMIN_KEY = originalEnv.ROOM_ADMIN_KEY;
+    process.env.ROOM_PASSCODE = originalEnv.ROOM_PASSCODE;
     process.env.AGENT_API_TOKEN = originalEnv.AGENT_API_TOKEN;
     process.env.AGENT_JOIN_CODE = originalEnv.AGENT_JOIN_CODE;
     __resetRoomAuthServiceForTests();
@@ -128,6 +130,52 @@ describe("RoomAuthService & Capability Sharing", () => {
       }),
     );
     expect(oldDjAfterRotate.status).toBe(401);
+  });
+
+  test("ROOM_PASSCODE grants DJ role (case-insensitive) for listen & queue without owner admin privileges", async () => {
+    process.env.ROOM_AUTH_ENABLED = "true";
+    process.env.ROOM_ADMIN_KEY = "owner_secret_key";
+    process.env.ROOM_PASSCODE = "moli.rocks";
+    __resetRoomAuthServiceForTests();
+    const app = mountApp();
+
+    const exchangeRes = await app.fetch(
+      new Request("http://localhost/api/auth/exchange", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: "MOLI.ROCKS" }),
+      }),
+    );
+    expect(exchangeRes.status).toBe(200);
+    const body = (await exchangeRes.json()) as {
+      data: { role: string; canQueue: boolean; isAdmin: boolean };
+    };
+    expect(body.data.role).toBe("dj");
+    expect(body.data.canQueue).toBe(true);
+    expect(body.data.isAdmin).toBe(false);
+
+    const cookiePair = (exchangeRes.headers.get("set-cookie") || "").split(";")[0]!;
+
+    // Can read state & listen
+    const stateRes = await app.fetch(
+      new Request("http://localhost/api/state", { headers: { Cookie: cookiePair } }),
+    );
+    expect(stateRes.status).toBe(200);
+
+    // Cannot access owner-only share bundle or audio mode switching
+    const shareRes = await app.fetch(
+      new Request("http://localhost/api/auth/share", { headers: { Cookie: cookiePair } }),
+    );
+    expect(shareRes.status).toBe(403);
+
+    const modeRes = await app.fetch(
+      new Request("http://localhost/api/audio/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookiePair },
+        body: JSON.stringify({ mode: "host" }),
+      }),
+    );
+    expect(modeRes.status).toBe(403);
   });
 
   test("Tokenbar join code handshake automatically trusts sender without manual allowlist", () => {

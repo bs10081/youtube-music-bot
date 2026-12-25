@@ -313,74 +313,80 @@ export function AcousticRackDialog({
             />
           </label>
 
-          {/* Loudness Normalization */}
-          <label className="flex cursor-pointer items-center justify-between gap-4 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
-            <div>
-              <strong className="block text-[13px] font-semibold">
-                跨曲響度正規化（-14 LUFS）
-              </strong>
-              <small className="text-[11.5px] text-[var(--ink-3)]">
-                優先套用 YouTube 原生 LUFS 靜態增益（省 43× CPU）
-              </small>
-            </div>
-            <input
-              type="checkbox"
-              className="h-4 w-4 accent-[var(--vermilion)]"
-              disabled={!connected || busy}
-              checked={settings.volumeNormalizationEnabled}
-              onChange={(e) =>
-                void updateSettings({ volumeNormalizationEnabled: e.target.checked })
-              }
-            />
-          </label>
-
-          {/* Crossfade */}
-          <div className="flex flex-col gap-3 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
-            <label className="flex cursor-pointer items-center justify-between gap-4">
+          {/* Loudness Normalization (Admin only when room auth is enabled) */}
+          {isAdmin && (
+            <label className="flex cursor-pointer items-center justify-between gap-4 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
               <div>
                 <strong className="block text-[13px] font-semibold">
-                  無縫淡入淡出（Crossfade）
+                  跨曲響度正規化（-14 LUFS）
                 </strong>
                 <small className="text-[11.5px] text-[var(--ink-3)]">
-                  雙常駐溫熱 Deck 等功率平滑換歌
+                  優先套用 YouTube 原生 LUFS 靜態增益（省 43× CPU）
                 </small>
               </div>
               <input
                 type="checkbox"
                 className="h-4 w-4 accent-[var(--vermilion)]"
                 disabled={!connected || busy}
-                checked={settings.crossfadeEnabled}
+                checked={settings.volumeNormalizationEnabled}
                 onChange={(e) =>
-                  void updateSettings({ crossfadeEnabled: e.target.checked })
+                  void updateSettings({
+                    volumeNormalizationEnabled: e.target.checked,
+                  })
                 }
               />
             </label>
+          )}
 
-            {settings.crossfadeEnabled && (
-              <div className="flex items-center gap-1.5">
-                {CROSSFADE_PRESETS.map((sec) => (
-                  <button
-                    key={sec}
-                    type="button"
-                    disabled={!connected || busy}
-                    onClick={() =>
-                      void updateSettings({ crossfadeDurationSeconds: sec })
-                    }
-                    className={`mono h-7 flex-1 rounded-[4px] border text-[11px] font-semibold ${
-                      settings.crossfadeDurationSeconds === sec
-                        ? "border-[var(--vermilion)] bg-[var(--vermilion-soft)] text-[var(--vermilion)]"
-                        : "border-[var(--hairline)] bg-[var(--recessed-bg)] text-[var(--ink-2)]"
-                    }`}
-                  >
-                    {sec}s
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          {/* Crossfade (Admin only) */}
+          {isAdmin && (
+            <div className="flex flex-col gap-3 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
+              <label className="flex cursor-pointer items-center justify-between gap-4">
+                <div>
+                  <strong className="block text-[13px] font-semibold">
+                    無縫淡入淡出（Crossfade）
+                  </strong>
+                  <small className="text-[11.5px] text-[var(--ink-3)]">
+                    雙常駐溫熱 Deck 等功率平滑換歌
+                  </small>
+                </div>
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-[var(--vermilion)]"
+                  disabled={!connected || busy}
+                  checked={settings.crossfadeEnabled}
+                  onChange={(e) =>
+                    void updateSettings({ crossfadeEnabled: e.target.checked })
+                  }
+                />
+              </label>
 
-          {/* Web Audio Live Streaming Mode (only rendered when WEB_STREAM_ENABLED=true) */}
-          {webAudio?.featureEnabled && (
+              {settings.crossfadeEnabled && (
+                <div className="flex items-center gap-1.5">
+                  {CROSSFADE_PRESETS.map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      disabled={!connected || busy}
+                      onClick={() =>
+                        void updateSettings({ crossfadeDurationSeconds: sec })
+                      }
+                      className={`mono h-7 flex-1 rounded-[4px] border text-[11px] font-semibold ${
+                        settings.crossfadeDurationSeconds === sec
+                          ? "border-[var(--vermilion)] bg-[var(--vermilion-soft)] text-[var(--vermilion)]"
+                          : "border-[var(--hairline)] bg-[var(--recessed-bg)] text-[var(--ink-2)]"
+                      }`}
+                    >
+                      {sec}s
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Web Audio Live Streaming Mode (only rendered when WEB_STREAM_ENABLED=true and Admin) */}
+          {isAdmin && webAudio?.featureEnabled && (
             <div className="flex flex-col gap-3 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -439,7 +445,7 @@ export function AcousticRackDialog({
           )}
 
           {/* Container PulseAudio Output Sink */}
-          {audioOutput?.supported && (
+          {isAdmin && audioOutput?.supported && (
             <div className="flex flex-col gap-2.5 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
               <div className="flex items-center justify-between">
                 <strong className="text-[13px] font-semibold">主機音訊輸出裝置</strong>
@@ -476,7 +482,7 @@ export function AcousticRackDialog({
           )}
 
           {/* Optional Folia Bridge */}
-          {folia && (
+          {isAdmin && folia && (
             <label className="flex cursor-pointer items-center justify-between gap-4 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
               <div>
                 <strong className="block text-[13px] font-semibold">
@@ -512,6 +518,37 @@ export function AcousticRackDialog({
                   {shareBundle.authEnabled ? "AUTH ON" : "OPEN LAN"}
                 </span>
               </div>
+
+              {shareBundle.authEnabled && shareBundle.roomPasscode && (
+                <div className="flex items-center justify-between gap-2 rounded-[5px] border border-[var(--hairline)] bg-[var(--recessed-bg)] px-2.5 py-2">
+                  <div className="min-w-0">
+                    <span className="block text-xs font-semibold">
+                      房間共享口令（DJ 權限）
+                    </span>
+                    <small className="mono text-[11px] text-[var(--ink-2)]">
+                      {shareBundle.roomPasscode}
+                    </small>
+                  </div>
+                  <button
+                    type="button"
+                    className="sona-tool-btn h-7 w-7 shrink-0"
+                    aria-label="複製房間口令"
+                    onClick={() =>
+                      void copyValue(
+                        "passcode",
+                        shareBundle.roomPasscode!,
+                        "房間口令",
+                      )
+                    }
+                  >
+                    {copiedId === "passcode" ? (
+                      <Check size={13} />
+                    ) : (
+                      <Copy size={13} />
+                    )}
+                  </button>
+                </div>
+              )}
 
               {shareBundle.authEnabled && (
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -726,23 +763,33 @@ export function AcousticRackDialog({
 
           {/* Session Sign-out when room auth is enabled */}
           {authSession?.authEnabled && authSession.role && onLogout && (
-            <div className="flex items-center justify-between rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] px-3.5 py-2.5">
-              <div className="text-xs text-[var(--ink-2)]">
-                目前身分：
-                <strong className="ml-1 uppercase text-[var(--ink)]">
-                  {authSession.role}
+            <div className="flex items-center justify-between gap-3 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
+              <div className="min-w-0">
+                <strong className="block text-[13px] font-semibold">
+                  {authSession.role === "admin"
+                    ? "目前身分：房主 (Owner)"
+                    : authSession.role === "dj"
+                      ? "目前身分：點歌成員 (DJ)"
+                      : "目前身分：純收聽 (Listener)"}
                 </strong>
+                <small className="text-[11.5px] text-[var(--ink-3)]">
+                  {authSession.role === "admin"
+                    ? "擁有完整系統與音訊設定權限"
+                    : authSession.role === "dj"
+                      ? "可收聽直播、搜尋與共同點歌"
+                      : "唯讀模式，僅可同步收聽與查看歌詞"}
+                </small>
               </div>
               <button
                 type="button"
-                className="sona-pill h-7 gap-1.5 px-2.5 text-[11px]"
+                className="sona-pill shrink-0"
                 onClick={() => {
                   onOpenChange(false);
                   void onLogout();
                 }}
               >
-                <LogOut size={12} />
-                <span>切換身分 / 登出</span>
+                <LogOut size={13} />
+                <span>登出</span>
               </button>
             </div>
           )}

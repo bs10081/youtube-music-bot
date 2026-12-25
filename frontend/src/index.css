@@ -315,6 +315,37 @@
   background: var(--vermilion-soft);
 }
 
+.sona-listen-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--panel-bg);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 140ms ease;
+}
+.sona-listen-btn:hover {
+  color: var(--ink);
+  border-color: var(--ink-3);
+}
+.sona-listen-btn.is-listening {
+  color: var(--vermilion);
+  border-color: var(--vermilion);
+  background: var(--vermilion-soft);
+}
+.sona-listen-btn svg {
+  flex-shrink: 0;
+}
+
 /* Deck Centerpiece: Sculptural Vinyl Turntable + Sleeve */
 .sona-deck-stage {
   flex: 1;
@@ -1740,6 +1771,10 @@
 .sona-pill-row::-webkit-scrollbar { display: none; }
 
 .sona-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   flex-shrink: 0;
   height: 30px;
   padding: 0 12px;
@@ -1749,8 +1784,12 @@
   color: var(--ink-2);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1;
   white-space: nowrap;
   transition: all 140ms ease;
+}
+.sona-pill svg {
+  flex-shrink: 0;
 }
 .sona-pill:hover {
   border-color: var(--hairline-strong);

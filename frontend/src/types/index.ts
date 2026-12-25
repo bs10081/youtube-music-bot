@@ -278,6 +278,7 @@ export interface RoomAuthSession {
 
 export interface RoomShareBundle {
   authEnabled: boolean;
+  roomPasscode?: string | null;
   djToken: string;
   listenerToken: string;
   agentKey: string;

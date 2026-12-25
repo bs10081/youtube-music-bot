@@ -532,10 +532,8 @@ function SonaConsole() {
             {webAudioListener.streamAvailable && (
               <button
                 type="button"
-                className={`sona-pill inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap px-2.5 text-[11px] font-semibold ${
-                  webAudioListener.isListening
-                    ? "!border-[var(--vermilion)] !bg-[var(--vermilion-soft)] !text-[var(--vermilion)]"
-                    : ""
+                className={`sona-listen-btn ${
+                  webAudioListener.isListening ? "is-listening" : ""
                 }`}
                 aria-label={
                   webAudioListener.isListening
@@ -552,7 +550,7 @@ function SonaConsole() {
                 )}
                 <span>
                   {webAudioListener.isListening
-                    ? `收聽中`
+                    ? "收聽中"
                     : webAudioListener.isConnecting
                       ? "連線中"
                       : "收聽"}

@@ -1,6 +1,6 @@
 services:
   youtube-music-bot:
-    image: bs10081/youtube-music-bot:latest
+    image: ghcr.io/bs10081/youtube-music-bot:latest
     container_name: youtube-music-bot
     restart: unless-stopped
     pull_policy: always
@@ -37,7 +37,7 @@ services:
   # 如需啟用：docker compose --profile folia up -d
   folia-web:
     profiles: ["folia"]
-    image: bs10081/folia-web:latest
+    image: ghcr.io/bs10081/folia-web:latest
     container_name: folia-web
     restart: unless-stopped
     pull_policy: always

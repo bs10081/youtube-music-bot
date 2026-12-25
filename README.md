@@ -241,7 +241,7 @@ pulseaudio --daemon --exit-idle-time=-1 \
 
 ### Folia 映像與更新
 
-- 預設拉取 CI 預建的多架構映像 `bs10081/folia-web:latest`（amd64/arm64）。
+- 預設拉取 CI 預建的多架構映像 `ghcr.io/bs10081/folia-web:latest`（amd64/arm64）。
 - 想從原始碼現場建置（不依賴 Docker Hub）：`docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`。
 - Folia 版本固定於 [deploy/folia/FOLIA_COMMIT](deploy/folia/FOLIA_COMMIT)。升級流程：更新該檔的 commit SHA 與 [deploy/folia/Dockerfile](deploy/folia/Dockerfile) 的 `ARG FOLIA_COMMIT` 預設值 → 若補丁套不上則重新產生 [deploy/folia/patches/](deploy/folia/patches/) → push 觸發 `folia-image.yml` CI 重建。
 - Folia 原始專案為 [chthollyphile/folia-major](https://github.com/chthollyphile/folia-major)（AGPL-3.0）。本 repo 對其的修改以補丁形式公開於 `deploy/folia/patches/`（端點改為同源推導、Now Playing 預設開啟），映像內保留原始 LICENSE。
@@ -255,7 +255,7 @@ pulseaudio --daemon --exit-idle-time=-1 \
 目前已經有預先建好的映像可直接使用：
 
 ```bash
-bs10081/youtube-music-bot:latest
+ghcr.io/bs10081/youtube-music-bot:latest
 ```
 
 如果你只是想快速啟動，不需要自己先安裝 Bun、Node.js 或 buildx，直接 pull 這個 image 就可以。
@@ -280,7 +280,7 @@ docker run -d \
   --device /dev/snd:/dev/snd \
   -e NODE_ENV=production \
   -e LOG_LEVEL=INFO \
-  bs10081/youtube-music-bot:latest
+  ghcr.io/bs10081/youtube-music-bot:latest
 ```
 
 啟動後直接開瀏覽器看：
@@ -309,7 +309,7 @@ docker rm youtube-music-bot
 ```yaml
 services:
   youtube-music-bot:
-    image: bs10081/youtube-music-bot:latest
+    image: ghcr.io/bs10081/youtube-music-bot:latest
     container_name: youtube-music-bot
     restart: unless-stopped
     ports:
@@ -348,7 +348,7 @@ docker compose up -d
 ```yaml
 services:
   youtube-music-bot:
-    image: bs10081/youtube-music-bot:latest
+    image: ghcr.io/bs10081/youtube-music-bot:latest
     volumes:
       - ./secrets:/app/secrets:ro
     environment:
@@ -452,7 +452,7 @@ docker buildx build \
   --builder multiplatform-builder \
   --platform linux/arm64 \
   -t bs10081/youtube-music-bot:$GIT_SHA \
-  -t bs10081/youtube-music-bot:latest \
+  -t ghcr.io/bs10081/youtube-music-bot:latest \
   --push .
 ```
 
@@ -710,23 +710,19 @@ volumes:
 
 - `push` 到 `main`（以及 `codex/dev`）時：自動觸發。
 - Docker workflow 先呼叫 `ci.yml`；後端型別檢查／測試、前端建置、Dockerfile lint 全部成功，才開始映像建置與發布。
-- 映像平台：`linux/amd64`、`linux/arm64`，目的地為 Docker Hub `bs10081/youtube-music-bot`，不是 GHCR。
-- `pull_request` 指向上述分支時：驗證 CI 與多架構建置，不登入 Docker Hub、不發布。
+- 映像平台：`linux/amd64`（`ubuntu-latest`）與 `linux/arm64`（`ubuntu-24.04-arm` 原生建置，無 QEMU 模擬），合併 Manifest 推送至 GitHub Container Registry（`ghcr.io/bs10081/youtube-music-bot`）。
+- `pull_request` 指向上述分支時：驗證 CI 與雙架構建置，不推送至 GHCR。
 - `workflow_dispatch` 可手動觸發；非 main 分支只產生 SHA 標籤，不更新 latest。
 - 真實 YouTube probe 必須另外在目標網路執行，**不把網路／anti-bot 不確定性放入每次 CI 或健康檢查**。
 
 Workflow 檔案位置：
 
 - [.github/workflows/docker-image.yml](.github/workflows/docker-image.yml)
+- [.github/workflows/folia-image.yml](.github/workflows/folia-image.yml)
 
-### 需要設定的 GitHub Secrets
+### 驗證方式（免額外 Secrets）
 
-到 GitHub repository 的 `Settings -> Secrets and variables -> Actions`，新增：
-
-- `DOCKERHUB_USERNAME`
-- `DOCKERHUB_TOKEN`
-
-建議 `DOCKERHUB_TOKEN` 使用 Docker Hub 的 access token，不要直接用帳號密碼。
+Workflow 直接使用 GitHub Actions 內建的 `GITHUB_TOKEN`（搭配 `packages: write` 權限）推送至 `ghcr.io`，無需設定 Docker Hub 帳密或 Token。首次建立套件時確保 GHCR Package 可見性為 Public，即可供 Watchtower 免登入自動拉取。
 
 ### 自動產生的 tag 規則
 

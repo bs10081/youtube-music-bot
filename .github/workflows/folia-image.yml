@@ -16,13 +16,26 @@ on:
   workflow_dispatch:
 
 env:
-  IMAGE_NAME: bs10081/folia-web
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ghcr.io/bs10081/folia-web
 
 jobs:
-  docker:
-    runs-on: ubuntu-latest
+  build:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     permissions:
       contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -42,8 +55,67 @@ jobs:
           fi
           echo "folia_commit=$folia_commit" >> "$GITHUB_OUTPUT"
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push native Folia web image by digest
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: deploy/folia
+          platforms: ${{ matrix.platform }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.pin.outputs.folia_commit }}
+            org.opencontainers.image.licenses=AGPL-3.0
+          build-args: |
+            FOLIA_COMMIT=${{ steps.pin.outputs.folia_commit }}
+          outputs: ${{ github.event_name != 'pull_request' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE_NAME) || 'type=cacheonly' }}
+          cache-from: type=gha,scope=folia-web-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=folia-web-${{ matrix.arch }}
+
+      - name: Export digest
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: folia-digests-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download digests
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: folia-digests-*
+          merge-multiple: true
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -57,26 +129,26 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,prefix=sha-
 
-      - name: Log in to Docker Hub
-        if: github.event_name != 'pull_request'
+      - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push Folia web image
-        uses: docker/build-push-action@v6
-        with:
-          context: deploy/folia
-          platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: |
-            ${{ steps.meta.outputs.labels }}
-            org.opencontainers.image.source=https://github.com/chthollyphile/folia-major
-            org.opencontainers.image.revision=${{ steps.pin.outputs.folia_commit }}
-            org.opencontainers.image.licenses=AGPL-3.0
-          build-args: |
-            FOLIA_COMMIT=${{ steps.pin.outputs.folia_commit }}
-          cache-from: type=gha,scope=folia-web
-          cache-to: type=gha,mode=max,scope=folia-web
+      - name: Create multi-arch manifest list and push
+        working-directory: /tmp/digests
+        run: |
+          set -euo pipefail
+          TAG_ARGS=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && TAG_ARGS+=(-t "$tag")
+          done <<< "${{ steps.meta.outputs.tags }}"
+
+          DIGEST_ARGS=()
+          for digest_file in *; do
+            [ -f "$digest_file" ] && DIGEST_ARGS+=("${{ env.IMAGE_NAME }}@sha256:${digest_file}")
+          done
+
+          docker buildx imagetools create "${TAG_ARGS[@]}" "${DIGEST_ARGS[@]}"
+          docker buildx imagetools inspect "${{ env.IMAGE_NAME }}:latest"

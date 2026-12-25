@@ -212,7 +212,7 @@ export function LiveDeck({
             {webAudioListener?.streamAvailable && (
               <button
                 type="button"
-                className={`sona-pill h-7 gap-1.5 px-2.5 text-[11px] font-semibold ${
+                className={`sona-pill inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 text-[11px] font-semibold ${
                   webAudioListener.isListening
                     ? "!border-[var(--vermilion)] !bg-[var(--vermilion-soft)] !text-[var(--vermilion)]"
                     : ""

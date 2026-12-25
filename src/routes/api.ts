@@ -1993,6 +1993,7 @@ api.get("/audio/live", (c) => {
     status: 200,
     headers: {
       "Content-Type": "audio/mpeg",
+      "Accept-Ranges": "none",
       "Cache-Control": "no-store, no-cache, must-revalidate",
       Pragma: "no-cache",
       "X-Content-Type-Options": "nosniff",

@@ -1,6 +1,6 @@
 import { spawn, execSync, type ChildProcess } from "node:child_process";
+import { existsSync, unlinkSync } from "node:fs";
 import { connect, type Socket } from "node:net";
-import type { Readable } from "node:stream";
 import { log } from "../utils/logger.ts";
 import { getMpvYtdlRawOptions, getYtDlpExecutable } from "../utils/ytdlp.ts";
 import { getMpvExecutable } from "../utils/runtime-dependencies.ts";
@@ -52,6 +52,8 @@ type PlayerSession = {
   reusedDeck?: boolean;
   usingPcmBus: boolean;
   pcmInput: PcmInputHandle | null;
+  pcmFifoPath: string | null;
+  pcmReaderProcess: ChildProcess | null;
 };
 
 const CROSSFADE_TICK_MS = 50;
@@ -234,13 +236,87 @@ class PlayerService {
     return `/tmp/mpvsocket-${process.pid}-${sessionId}`;
   }
 
-  private getAudioArgs(usePcmBus: boolean = false): string[] {
-    if (usePcmBus) {
-      log.debug("Using PCM kernel pipe (/dev/fd/3) for WebAudioMixerBus");
+  private getPcmFifoPath(sessionId: number): string {
+    return `/tmp/sona-pcm-${process.pid}-${sessionId}.fifo`;
+  }
+
+  private createPcmFifoPipe(session: PlayerSession): string | null {
+    const fifoPath = this.getPcmFifoPath(session.id);
+    try {
+      if (existsSync(fifoPath)) {
+        unlinkSync(fifoPath);
+      }
+      execSync(`mkfifo "${fifoPath}"`, { stdio: "ignore" });
+      // Open FIFO with O_RDWR (3<>) so warm-deck track reloads never trigger premature EOF,
+      // and avoid Bun's Linux AF_UNIX socketpair /dev/fd/N ENXIO limitation.
+      const reader = spawn(
+        "sh",
+        ["-c", 'exec 3<>"$1"; exec cat <&3', "_", fifoPath],
+        {
+          stdio: ["ignore", "pipe", "ignore"],
+          windowsHide: true,
+        },
+      );
+      const inputHandle = getWebAudioStreamService().registerInput(session.id);
+      session.pcmFifoPath = fifoPath;
+      session.pcmReaderProcess = reader;
+      session.pcmInput = inputHandle;
+
+      reader.stdout?.on("data", (chunk: Buffer | Uint8Array) => {
+        inputHandle.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      });
+      const closeInput = () => {
+        if (session.pcmInput === inputHandle) {
+          session.pcmInput = null;
+        }
+        inputHandle.close();
+      };
+      reader.once("exit", closeInput);
+      reader.once("error", closeInput);
+      return fifoPath;
+    } catch (error) {
+      log.error("Failed to create PCM FIFO pipe for WebAudioMixerBus", {
+        error: error instanceof Error ? error.message : String(error),
+        sessionId: session.id,
+        fifoPath,
+      });
+      this.cleanupSessionPcmPipe(session);
+      return null;
+    }
+  }
+
+  private cleanupSessionPcmPipe(session: PlayerSession): void {
+    if (session.pcmInput) {
+      session.pcmInput.close();
+      session.pcmInput = null;
+    }
+    if (session.pcmReaderProcess) {
+      try {
+        session.pcmReaderProcess.kill("SIGTERM");
+      } catch {
+        // Already exited
+      }
+      session.pcmReaderProcess = null;
+    }
+    if (session.pcmFifoPath) {
+      try {
+        if (existsSync(session.pcmFifoPath)) {
+          unlinkSync(session.pcmFifoPath);
+        }
+      } catch {
+        // Ignore cleanup errors
+      }
+      session.pcmFifoPath = null;
+    }
+  }
+
+  private getAudioArgs(pcmFifoPath: string | null = null): string[] {
+    if (pcmFifoPath) {
+      log.debug("Using POSIX PCM FIFO for WebAudioMixerBus", { pcmFifoPath });
       return [
         "--ao=pcm",
         "--ao-pcm-waveheader=no",
-        "--ao-pcm-file=/dev/fd/3",
+        `--ao-pcm-file=${pcmFifoPath}`,
         `--audio-channels=${MIXER_CHANNELS === 2 ? "stereo" : "mono"}`,
         `--audio-samplerate=${MIXER_SAMPLE_RATE}`,
         "--audio-format=s16",
@@ -337,7 +413,7 @@ class PlayerService {
       ...(this.volumeNormalizationEnabled && norm.filter
         ? [`--af=${norm.filter}`]
         : []),
-      ...this.getAudioArgs(session.usingPcmBus),
+      ...this.getAudioArgs(session.pcmFifoPath),
     ];
 
     if (session.source.type === "youtube") {
@@ -872,7 +948,16 @@ class PlayerService {
       reusedDeck: false,
       usingPcmBus: usePcmBus,
       pcmInput: null,
+      pcmFifoPath: null,
+      pcmReaderProcess: null,
     };
+
+    if (usePcmBus) {
+      const fifoPath = this.createPcmFifoPipe(session);
+      if (!fifoPath) {
+        session.usingPcmBus = false;
+      }
+    }
 
     const startPaused = options.startPaused ?? false;
     const userVolume =
@@ -900,39 +985,15 @@ class PlayerService {
       ipcPath: session.ipcPath,
       platform: process.platform,
       startPaused,
-      usePcmBus,
+      usePcmBus: session.usingPcmBus,
     });
 
     const spawnedProcess = spawn(mpvCommand, mpvArgs, {
       detached: true,
-      stdio: usePcmBus
-        ? ["ignore", "pipe", "pipe", "pipe"]
-        : ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
     session.process = spawnedProcess;
-
-    if (usePcmBus) {
-      const pcmPipe = spawnedProcess.stdio[3] as Readable | null | undefined;
-      if (pcmPipe) {
-        const inputHandle = webAudioBus.registerInput(session.id);
-        session.pcmInput = inputHandle;
-        pcmPipe.on("data", (chunk: Buffer | Uint8Array) => {
-          inputHandle.push(
-            Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk),
-          );
-        });
-        const closePcm = () => {
-          if (session.pcmInput === inputHandle) {
-            session.pcmInput = null;
-          }
-          inputHandle.close();
-        };
-        pcmPipe.once("end", closePcm);
-        pcmPipe.once("close", closePcm);
-        pcmPipe.once("error", closePcm);
-      }
-    }
 
     const ready = new Promise<boolean>((resolve, reject) => {
       let settled = false;
@@ -1075,10 +1136,7 @@ class PlayerService {
       this.clearRetiringStopTimeout(session.id);
     }
 
-    if (session.pcmInput) {
-      session.pcmInput.close();
-      session.pcmInput = null;
-    }
+    this.cleanupSessionPcmPipe(session);
 
     if (session.ipcSocket && !session.ipcSocket.destroyed) {
       session.ipcSocket.destroy();
@@ -1158,10 +1216,7 @@ class PlayerService {
       this.retiringSessions.delete(session);
     }
 
-    if (session.pcmInput) {
-      session.pcmInput.close();
-      session.pcmInput = null;
-    }
+    this.cleanupSessionPcmPipe(session);
 
     if (session.ipcSocket && !session.ipcSocket.destroyed) {
       session.ipcSocket.destroy();

@@ -532,7 +532,7 @@ function SonaConsole() {
             {webAudioListener.streamAvailable && (
               <button
                 type="button"
-                className={`sona-pill h-7 gap-1 px-2 text-[11px] font-semibold ${
+                className={`sona-pill inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap px-2.5 text-[11px] font-semibold ${
                   webAudioListener.isListening
                     ? "!border-[var(--vermilion)] !bg-[var(--vermilion-soft)] !text-[var(--vermilion)]"
                     : ""

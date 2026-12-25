@@ -438,7 +438,9 @@ class WebAudioStreamService {
     if (this.mixerTimer) return;
     if (process.env.NODE_ENV === "test") return;
 
-    this.mixerTimer = setInterval(() => {
+    let nextTickMs = performance.now() + MIXER_TICK_MS;
+
+    const emitFrame = () => {
       const activeFrames: Buffer[] = [];
       for (const channel of this.inputs.values()) {
         const frame = popBytesFromChannel(channel, MIXER_FRAME_BYTES);
@@ -465,6 +467,27 @@ class WebAudioStreamService {
         this.encoderProcess.stdin.writable
       ) {
         this.encoderProcess.stdin.write(mixed);
+      }
+    };
+
+    // Drift-compensated 50 Hz audio clock: keeps exact 48,000 Hz output rate even under timer jitter on Pi 3B
+    this.mixerTimer = setInterval(() => {
+      const now = performance.now();
+      let framesDue = 0;
+      while (now >= nextTickMs && framesDue < 4) {
+        nextTickMs += MIXER_TICK_MS;
+        framesDue += 1;
+      }
+      if (now - nextTickMs > MIXER_TICK_MS * 10) {
+        // Resync clock if process stalled >200ms
+        nextTickMs = now + MIXER_TICK_MS;
+      }
+      if (framesDue === 0) {
+        framesDue = 1;
+        nextTickMs = now + MIXER_TICK_MS;
+      }
+      for (let i = 0; i < framesDue; i++) {
+        emitFrame();
       }
     }, MIXER_TICK_MS);
   }

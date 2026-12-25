@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AcousticRackDialog } from "../src/sona/AcousticRackDialog";
 import {
+  computeEqualPowerFadeVolumes,
   computeSyncAdjustment,
   computeWebKitFineSnap,
   updateAdaptiveSeekLead,
@@ -478,4 +479,22 @@ test("computeSyncAdjustment implements 3-zone Spotify-style clock phase lock (lo
   expect(updateAdaptiveSeekLead(0.06, -0.1)).toBeCloseTo(0.13, 3);
   // If Safari landed 100ms ahead, adaptive lead decreases and stays clamped >= 0
   expect(updateAdaptiveSeekLead(0.06, 0.15)).toBe(0);
+
+  // Equal-power dual-deck browser crossfade curve matches Host mpv cos/sin power conservation
+  const fadeStart = computeEqualPowerFadeVolumes(0, 4000);
+  expect(fadeStart.outgoingVolume).toBeCloseTo(1, 4);
+  expect(fadeStart.incomingVolume).toBeCloseTo(0, 4);
+  expect(fadeStart.done).toBe(false);
+
+  const fadeMid = computeEqualPowerFadeVolumes(2000, 4000);
+  expect(fadeMid.outgoingVolume).toBeCloseTo(Math.SQRT1_2, 4);
+  expect(fadeMid.incomingVolume).toBeCloseTo(Math.SQRT1_2, 4);
+  expect(
+    fadeMid.outgoingVolume ** 2 + fadeMid.incomingVolume ** 2,
+  ).toBeCloseTo(1, 4);
+
+  const fadeEnd = computeEqualPowerFadeVolumes(4500, 4000);
+  expect(fadeEnd.outgoingVolume).toBe(0);
+  expect(fadeEnd.incomingVolume).toBe(1);
+  expect(fadeEnd.done).toBe(true);
 });

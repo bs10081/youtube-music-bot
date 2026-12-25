@@ -1,4 +1,5 @@
 import type {
+  ActiveCrossfade,
   AudioTelemetry,
   PlaybackOutputMode,
   QueueOrigin,
@@ -101,6 +102,8 @@ class QueueService {
   private currentTrackBpm: number | null = null;
   private crossfadeStartedForTrackId: string | null = null;
   private crossfadeTransitionPromise: Promise<void> | null = null;
+  private activeCrossfade: ActiveCrossfade | null = null;
+  private activeCrossfadeClearTimer: ReturnType<typeof setTimeout> | null = null;
   private lastEofTimestamp = 0; // 記錄 EOF 時間，用於抑制假 pause 事件
   private queueChangeCallbacks: QueueChangeCallback[] = [];
   private stateChangeCallbacks: PlaybackStateCallback[] = [];
@@ -902,6 +905,7 @@ class QueueService {
     }
 
     this.isPaused = true;
+    this.clearActiveCrossfade();
     getPlayerService().pause();
     this.broadcastState();
     this.broadcastProgress({ force: true });
@@ -1122,6 +1126,7 @@ class QueueService {
       playbackSettings: { ...this.playbackSettings },
       syncedAt,
       preloadedTrackId: player.getPreloadedTrackId(),
+      activeCrossfade: this.activeCrossfade,
       audioTelemetry: this.buildAudioTelemetry(),
       webAudio: getWebAudioStreamService().getStatus(),
     };
@@ -1344,9 +1349,18 @@ class QueueService {
       });
   }
 
+  private clearActiveCrossfade(): void {
+    this.activeCrossfade = null;
+    if (this.activeCrossfadeClearTimer) {
+      clearTimeout(this.activeCrossfadeClearTimer);
+      this.activeCrossfadeClearTimer = null;
+    }
+  }
+
   private resetCrossfadeState(): void {
     this.crossfadeStartedForTrackId = null;
     this.crossfadeTransitionPromise = null;
+    this.clearActiveCrossfade();
   }
 
   private clearPendingPreload(trackId?: string): void {
@@ -1539,9 +1553,10 @@ class QueueService {
       return;
     }
 
+    const durationMs = this.playbackSettings.crossfadeDurationSeconds * 1000;
     const didStart = await getPlayerService().crossfadeToPreloaded(
       nextTrack.videoId,
-      this.playbackSettings.crossfadeDurationSeconds * 1000,
+      durationMs,
     );
     if (!didStart) {
       this.crossfadeStartedForTrackId = null;
@@ -1550,6 +1565,20 @@ class QueueService {
     }
 
     this.playNextEpoch += 1;
+    this.clearActiveCrossfade();
+    const startedAt = Date.now();
+    this.activeCrossfade = {
+      fromTrackId: outgoingTrack.videoId,
+      toTrackId: nextTrack.videoId,
+      durationMs,
+      startedAt,
+    };
+    this.activeCrossfadeClearTimer = setTimeout(() => {
+      if (this.activeCrossfade?.startedAt === startedAt) {
+        this.activeCrossfade = null;
+      }
+      this.activeCrossfadeClearTimer = null;
+    }, durationMs + 500);
     this.currentStreamMeta =
       this.preloadedStreamMeta.get(nextTrack.videoId) ?? null;
     this.preloadedStreamMeta.delete(nextTrack.videoId);
@@ -1613,8 +1642,7 @@ class QueueService {
     this.currentAudioSource = null;
     this.currentTrackBpm = null;
     getBpmService().abortActive();
-    this.crossfadeStartedForTrackId = null;
-    this.crossfadeTransitionPromise = null;
+    this.resetCrossfadeState();
     this.lastEofTimestamp = 0;
     this.queueChangeCallbacks = [];
     this.stateChangeCallbacks = [];

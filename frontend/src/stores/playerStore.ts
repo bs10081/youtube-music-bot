@@ -230,6 +230,10 @@ function isSamePlaybackState(
     left.volume === right.volume &&
     left.radioEnabled === right.radioEnabled &&
     left.preloadedTrackId === right.preloadedTrackId &&
+    left.activeCrossfade?.fromTrackId === right.activeCrossfade?.fromTrackId &&
+    left.activeCrossfade?.toTrackId === right.activeCrossfade?.toTrackId &&
+    left.activeCrossfade?.startedAt === right.activeCrossfade?.startedAt &&
+    left.activeCrossfade?.durationMs === right.activeCrossfade?.durationMs &&
     left.audioTelemetry?.source === right.audioTelemetry?.source &&
     left.audioTelemetry?.loudnessLkfs === right.audioTelemetry?.loudnessLkfs &&
     left.audioTelemetry?.normalizationMode === right.audioTelemetry?.normalizationMode &&

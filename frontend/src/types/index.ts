@@ -294,6 +294,13 @@ export interface RoomShareBundle {
   mcpUrl?: string;
 }
 
+export interface ActiveCrossfade {
+  fromTrackId: string;
+  toTrackId: string;
+  durationMs: number;
+  startedAt: number;
+}
+
 // 播放狀態
 export interface PlaybackState {
   isPlaying: boolean;
@@ -307,6 +314,7 @@ export interface PlaybackState {
   playbackSettings: PlaybackSettings;
   syncedAt?: number;
   preloadedTrackId?: string | null;
+  activeCrossfade?: ActiveCrossfade | null;
   audioTelemetry?: AudioTelemetry | null;
   webAudio?: WebAudioStatus;
 }

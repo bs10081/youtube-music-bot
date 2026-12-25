@@ -260,6 +260,13 @@ export interface WebAudioStatus {
 
 export type RoomRole = "admin" | "dj" | "listener" | "agent";
 
+export interface ActiveCrossfade {
+  fromTrackId: string;
+  toTrackId: string;
+  durationMs: number;
+  startedAt: number;
+}
+
 // 播放狀態
 export interface PlaybackState {
   isPlaying: boolean;
@@ -273,6 +280,7 @@ export interface PlaybackState {
   playbackSettings: PlaybackSettings;
   syncedAt?: number; // 伺服器時間戳（ms），供前端 60fps 本地時鐘插值
   preloadedTrackId?: string | null;
+  activeCrossfade?: ActiveCrossfade | null;
   audioTelemetry?: AudioTelemetry | null;
   webAudio?: WebAudioStatus;
 }

@@ -132,6 +132,9 @@ export const usePlayerStore = create<PlayerStore>((set) => ({
           position: progress.position,
           duration: progress.duration,
           isPlaying: progress.isPlaying,
+          ...(progress.syncedAt !== undefined
+            ? { syncedAt: progress.syncedAt }
+            : {}),
         },
       };
     }),

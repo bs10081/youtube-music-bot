@@ -117,9 +117,6 @@ class QueueService {
     getWebAudioStreamService().onStatusChange(() => {
       this.broadcastState();
     });
-    getWebAudioStreamService().onBusActivationNeeded(() => {
-      void this.respawnActiveTrackForBusTopologyChange();
-    });
     // 監聽播放器事件
     const player = getPlayerService();
     player.onEvent((event) => {
@@ -1145,11 +1142,12 @@ class QueueService {
     nextMode: PlaybackOutputMode,
   ): Promise<WebAudioStatus> {
     const webAudio = getWebAudioStreamService();
-    const { busTopologyChanged, status } = webAudio.setMode(nextMode);
+    const { hostAudioTopologyChanged, status } = webAudio.setMode(nextMode);
     this.broadcastState();
 
-    // 若在播放期間跨「實體直出 ↔ PCM 軟體匯流排」拓樸切換，於當前秒數無縫重啟 active mpv
-    if (busTopologyChanged) {
+    // 只有切換「有聲主機 (host/both) ↔ 靜音主機 (web)」才需重啟 active mpv；
+    // host ↔ both 零中斷、零重啟、0ms 無縫生效！
+    if (hostAudioTopologyChanged) {
       await this.respawnActiveTrackForBusTopologyChange();
     }
 

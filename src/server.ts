@@ -117,9 +117,9 @@ app.get("/llms.txt", (c) => {
 ${toolLines}
 
 ${tokenbarSection}
-## Live Browser Audio Stream
+## Clock-Synced Browser Audio Stream
 - Feature Gate: ${webAudio.featureEnabled ? `Enabled (current mode: \`${webAudio.mode}\`, listeners: ${webAudio.listenerCount})` : "Disabled (`WEB_STREAM_ENABLED=false`)"}
-${webAudio.featureEnabled ? `- Live MP3 Broadcast URL: \`GET ${origin}/api/audio/live\`` : ""}
+${webAudio.featureEnabled ? `- Zero-Copy HTTP 206 Track Audio Proxy: \`GET ${origin}/api/audio/track/:videoId\`\n- NTP Clock Sync Endpoint: \`GET ${origin}/api/audio/clock\`` : ""}
 
 ## CLI Quickstart
 \`\`\`bash

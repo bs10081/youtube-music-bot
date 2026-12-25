@@ -1,15 +1,9 @@
 import { spawn, execSync, type ChildProcess } from "node:child_process";
-import { existsSync, unlinkSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { log } from "../utils/logger.ts";
 import { getMpvYtdlRawOptions, getYtDlpExecutable } from "../utils/ytdlp.ts";
 import { getMpvExecutable } from "../utils/runtime-dependencies.ts";
-import {
-  getWebAudioStreamService,
-  MIXER_CHANNELS,
-  MIXER_SAMPLE_RATE,
-  type PcmInputHandle,
-} from "./web-audio-stream.service.ts";
+import { getWebAudioStreamService } from "./web-audio-stream.service.ts";
 
 export type PlayerEventCallback = (event: {
   timePos?: number;
@@ -50,10 +44,7 @@ type PlayerSession = {
   trackId: string | null;
   confirmation: SessionConfirmation | null;
   reusedDeck?: boolean;
-  usingPcmBus: boolean;
-  pcmInput: PcmInputHandle | null;
-  pcmFifoPath: string | null;
-  pcmReaderProcess: ChildProcess | null;
+  hostMuted: boolean;
 };
 
 const CROSSFADE_TICK_MS = 50;
@@ -69,7 +60,6 @@ const MAX_STATIC_GAIN_DB = 6;
 const VOLUME_NORMALIZATION_FILTER =
   "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000";
 const PEAK_SAFETY_LIMITER_FILTER = "alimiter=limit=0.95";
-const PCM_BUS_REALTIME_FILTER = "lavfi=[arealtime=limit=0.5]";
 
 export function computeStaticLoudnessGainDb(
   loudnessLkfs: number | null | undefined,
@@ -237,91 +227,10 @@ class PlayerService {
     return `/tmp/mpvsocket-${process.pid}-${sessionId}`;
   }
 
-  private getPcmFifoPath(sessionId: number): string {
-    return `/tmp/sona-pcm-${process.pid}-${sessionId}.fifo`;
-  }
-
-  private createPcmFifoPipe(session: PlayerSession): string | null {
-    const fifoPath = this.getPcmFifoPath(session.id);
-    try {
-      if (existsSync(fifoPath)) {
-        unlinkSync(fifoPath);
-      }
-      execSync(`mkfifo "${fifoPath}"`, { stdio: "ignore" });
-      // Open FIFO with O_RDWR (3<>) so warm-deck track reloads never trigger premature EOF,
-      // and use dd bs=3840 (exact 20ms PCM frame) instead of cat's 256KB block buffer!
-      const reader = spawn(
-        "sh",
-        ["-c", 'exec 3<>"$1"; exec dd bs=3840 <&3 2>/dev/null', "_", fifoPath],
-        {
-          stdio: ["ignore", "pipe", "ignore"],
-          windowsHide: true,
-        },
-      );
-      const inputHandle = getWebAudioStreamService().registerInput(session.id);
-      session.pcmFifoPath = fifoPath;
-      session.pcmReaderProcess = reader;
-      session.pcmInput = inputHandle;
-
-      reader.stdout?.on("data", (chunk: Buffer | Uint8Array) => {
-        inputHandle.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      });
-      const closeInput = () => {
-        if (session.pcmInput === inputHandle) {
-          session.pcmInput = null;
-        }
-        inputHandle.close();
-      };
-      reader.once("exit", closeInput);
-      reader.once("error", closeInput);
-      return fifoPath;
-    } catch (error) {
-      log.error("Failed to create PCM FIFO pipe for WebAudioMixerBus", {
-        error: error instanceof Error ? error.message : String(error),
-        sessionId: session.id,
-        fifoPath,
-      });
-      this.cleanupSessionPcmPipe(session);
-      return null;
-    }
-  }
-
-  private cleanupSessionPcmPipe(session: PlayerSession): void {
-    if (session.pcmInput) {
-      session.pcmInput.close();
-      session.pcmInput = null;
-    }
-    if (session.pcmReaderProcess) {
-      try {
-        session.pcmReaderProcess.kill("SIGTERM");
-      } catch {
-        // Already exited
-      }
-      session.pcmReaderProcess = null;
-    }
-    if (session.pcmFifoPath) {
-      try {
-        if (existsSync(session.pcmFifoPath)) {
-          unlinkSync(session.pcmFifoPath);
-        }
-      } catch {
-        // Ignore cleanup errors
-      }
-      session.pcmFifoPath = null;
-    }
-  }
-
-  private getAudioArgs(pcmFifoPath: string | null = null): string[] {
-    if (pcmFifoPath) {
-      log.debug("Using POSIX PCM FIFO for WebAudioMixerBus", { pcmFifoPath });
-      return [
-        "--ao=pcm",
-        "--ao-pcm-waveheader=no",
-        `--ao-pcm-file=${pcmFifoPath}`,
-        `--audio-channels=${MIXER_CHANNELS === 2 ? "stereo" : "mono"}`,
-        `--audio-samplerate=${MIXER_SAMPLE_RATE}`,
-        "--audio-format=s16",
-      ];
+  private getAudioArgs(hostMuted: boolean = false): string[] {
+    if (hostMuted) {
+      log.debug("Using mpv --ao=null (host-silent web-only mode, exact 1.00x clock)");
+      return ["--ao=null"];
     }
 
     if (process.platform === "darwin") {
@@ -358,14 +267,8 @@ class PlayerService {
     userVolume: number,
     volumeMultiplier: number,
     loudnessLkfs?: number | null,
-    usingPcmBus: boolean = false,
   ): number {
-    // When routing through WebAudioMixerBus, master user volume (0-100) is applied right at the
-    // mixer's 20ms output stage (~50ms latency!) so mpv source stays at base 100 and only handles
-    // crossfade multiplier + per-track -14 LUFS normalization.
-    const effectiveUserVolume = usingPcmBus ? 100 : userVolume;
-    const base =
-      effectiveUserVolume * this.normalizeVolumeMultiplier(volumeMultiplier);
+    const base = userVolume * this.normalizeVolumeMultiplier(volumeMultiplier);
     const gainDb = this.volumeNormalizationEnabled
       ? computeStaticLoudnessGainDb(loudnessLkfs)
       : null;
@@ -387,24 +290,8 @@ class PlayerService {
       userVolume,
       session.volumeMultiplier,
       session.loudnessLkfs,
-      session.usingPcmBus,
     );
     return session.targetVolume;
-  }
-
-  private buildSessionAudioFilter(
-    session: PlayerSession,
-    normFilter: string | null,
-  ): string | null {
-    const activeNorm = this.volumeNormalizationEnabled ? normFilter : null;
-    if (!session.usingPcmBus) {
-      return activeNorm;
-    }
-    // mpv --ao=pcm runs unthrottled by default; lavfi=[arealtime=limit=0.5] paces PCM to exact 1.00x
-    // without blocking IPC, and resets cleanly on pause/seek (>0.5s gap) with zero catch-up burst.
-    return activeNorm
-      ? `${PCM_BUS_REALTIME_FILTER},${activeNorm}`
-      : PCM_BUS_REALTIME_FILTER;
   }
 
   private buildMpvArgs(
@@ -413,7 +300,6 @@ class PlayerService {
   ): string[] {
     const norm = buildNormalizationAudioFilter(session.loudnessLkfs);
     session.appliedGainDb = this.volumeNormalizationEnabled ? norm.gainDb : null;
-    const sessionAf = this.buildSessionAudioFilter(session, norm.filter);
     const startSec =
       typeof options.startSeconds === "number" &&
       Number.isFinite(options.startSeconds) &&
@@ -434,8 +320,10 @@ class PlayerService {
       "--gapless-audio=yes",
       ...(startSec !== null ? [`--start=${startSec}`] : []),
       ...(options.startPaused ? ["--pause=yes"] : []),
-      ...(sessionAf ? [`--af=${sessionAf}`] : []),
-      ...this.getAudioArgs(session.pcmFifoPath),
+      ...(this.volumeNormalizationEnabled && norm.filter
+        ? [`--af=${norm.filter}`]
+        : []),
+      ...this.getAudioArgs(session.hostMuted),
     ];
 
     if (session.source.type === "youtube") {
@@ -947,9 +835,7 @@ class PlayerService {
     confirmMode: SessionConfirmMode;
   }): { session: PlayerSession; ready: Promise<boolean> } {
     const sessionId = ++this.playSessionId;
-    const webAudioBus = getWebAudioStreamService();
-    const usePcmBus =
-      process.platform !== "win32" && webAudioBus.isUsingPcmBus();
+    const hostMuted = getWebAudioStreamService().isHostMuted();
     const session: PlayerSession = {
       id: sessionId,
       purpose: options.purpose,
@@ -968,18 +854,8 @@ class PlayerService {
       trackId: options.trackId ?? null,
       confirmation: null,
       reusedDeck: false,
-      usingPcmBus: usePcmBus,
-      pcmInput: null,
-      pcmFifoPath: null,
-      pcmReaderProcess: null,
+      hostMuted,
     };
-
-    if (usePcmBus) {
-      const fifoPath = this.createPcmFifoPipe(session);
-      if (!fifoPath) {
-        session.usingPcmBus = false;
-      }
-    }
 
     const startPaused = options.startPaused ?? false;
     const userVolume =
@@ -990,11 +866,7 @@ class PlayerService {
       userVolume,
       session.volumeMultiplier,
       session.loudnessLkfs,
-      session.usingPcmBus,
     );
-    if (session.usingPcmBus) {
-      webAudioBus.setMasterVolume(userVolume);
-    }
     const mpvArgs = this.buildMpvArgs(session, {
       volume: session.targetVolume,
       startPaused,
@@ -1011,7 +883,7 @@ class PlayerService {
       ipcPath: session.ipcPath,
       platform: process.platform,
       startPaused,
-      usePcmBus: session.usingPcmBus,
+      hostMuted,
     });
 
     const spawnedProcess = spawn(mpvCommand, mpvArgs, {
@@ -1162,8 +1034,6 @@ class PlayerService {
       this.clearRetiringStopTimeout(session.id);
     }
 
-    this.cleanupSessionPcmPipe(session);
-
     if (session.ipcSocket && !session.ipcSocket.destroyed) {
       session.ipcSocket.destroy();
     }
@@ -1242,8 +1112,6 @@ class PlayerService {
       this.retiringSessions.delete(session);
     }
 
-    this.cleanupSessionPcmPipe(session);
-
     if (session.ipcSocket && !session.ipcSocket.destroyed) {
       session.ipcSocket.destroy();
       session.ipcSocket = null;
@@ -1310,12 +1178,10 @@ class PlayerService {
   }
 
   private canReuseWarmSession(session: PlayerSession | null): session is PlayerSession {
-    const expectPcmBus =
-      process.platform !== "win32" &&
-      getWebAudioStreamService().isUsingPcmBus();
+    const expectHostMuted = getWebAudioStreamService().isHostMuted();
     return Boolean(
       session &&
-        session.usingPcmBus === expectPcmBus &&
+        session.hostMuted === expectHostMuted &&
         session.ipcSocket &&
         !session.ipcSocket.destroyed &&
         session.process &&
@@ -1331,12 +1197,7 @@ class PlayerService {
 
     if (!this.volumeNormalizationEnabled) {
       session.appliedGainDb = null;
-      const sessionAf = this.buildSessionAudioFilter(session, null);
-      if (sessionAf) {
-        this.sendIpcCommand(session, ["af", "set", sessionAf]);
-      } else {
-        this.sendIpcCommand(session, ["af", "clr", ""]);
-      }
+      this.sendIpcCommand(session, ["af", "clr", ""]);
       if (volumeChanged && (session !== this.activeSession || !this.crossfadeTimer)) {
         this.setSessionVolume(session, nextTarget);
       }
@@ -1345,9 +1206,8 @@ class PlayerService {
 
     const norm = buildNormalizationAudioFilter(session.loudnessLkfs);
     session.appliedGainDb = norm.gainDb;
-    const sessionAf = this.buildSessionAudioFilter(session, norm.filter);
-    if (sessionAf) {
-      this.sendIpcCommand(session, ["af", "set", sessionAf]);
+    if (norm.filter) {
+      this.sendIpcCommand(session, ["af", "set", norm.filter]);
     } else {
       this.sendIpcCommand(session, ["af", "clr", ""]);
     }
@@ -1776,9 +1636,6 @@ class PlayerService {
     });
     this.isPlaying = false;
     this.setSessionPaused(this.activeSession, true);
-    if (this.activeSession.usingPcmBus) {
-      getWebAudioStreamService().flushInput(this.activeSession.id);
-    }
   }
 
   resume(): void {
@@ -1796,12 +1653,10 @@ class PlayerService {
   stop(): void {
     log.debug("Stopping playback");
     this.stopAllSessions();
-    getWebAudioStreamService().flushInput();
   }
 
   setVolume(volume: number): void {
     this.currentVolume = this.clampUserVolume(volume);
-    getWebAudioStreamService().setMasterVolume(this.currentVolume);
     log.debug("Setting volume", { volume: this.currentVolume });
 
     if (this.activeSession) {
@@ -1816,18 +1671,14 @@ class PlayerService {
       this.refreshSessionTargetVolume(session);
     }
 
-    if (
-      this.activeSession &&
-      !this.activeSession.usingPcmBus &&
-      !this.crossfadeTimer
-    ) {
+    if (this.activeSession && !this.crossfadeTimer) {
       this.ensureSessionTargetVolume(this.activeSession, {
         onlyWhenActive: true,
         onlyWhenNoCrossfade: true,
       });
     }
 
-    if (this.standbySession && !this.standbySession.usingPcmBus) {
+    if (this.standbySession) {
       this.ensureSessionTargetVolume(this.standbySession);
     }
   }
@@ -1965,9 +1816,6 @@ class PlayerService {
 
     log.debug("Seeking to position", { position });
     this.finalizeCrossfadeInterruption();
-    if (this.activeSession.usingPcmBus) {
-      getWebAudioStreamService().flushInput(this.activeSession.id);
-    }
     this.sendIpcCommand(this.activeSession, ["seek", position, "absolute"]);
   }
 

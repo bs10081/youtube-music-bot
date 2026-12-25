@@ -8,6 +8,20 @@ import { getWebSocketUrl } from "@/utils/websocket-url";
 const RECONNECT_INITIAL_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 10000;
 
+let activePlaybackSocket: WebSocket | null = null;
+
+export function sendPlaybackSocketMessage(message: WSMessage): boolean {
+  if (!activePlaybackSocket || activePlaybackSocket.readyState !== WebSocket.OPEN) {
+    return false;
+  }
+  try {
+    activePlaybackSocket.send(JSON.stringify(message));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const useWebSocket = (enabled: boolean = true) => {
   const wsRef = useRef<WebSocket | null>(null);
   const intentionalCloseRef = useRef(new WeakSet<WebSocket>());
@@ -208,6 +222,7 @@ export const useWebSocket = (enabled: boolean = true) => {
     );
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
+    activePlaybackSocket = ws;
 
     const isCurrentSocket = () => wsRef.current === ws;
     const isIntentionalClose = () => intentionalCloseRef.current.has(ws);
@@ -255,6 +270,9 @@ export const useWebSocket = (enabled: boolean = true) => {
 
       if (isCurrent) {
         wsRef.current = null;
+        if (activePlaybackSocket === ws) {
+          activePlaybackSocket = null;
+        }
         setConnectionStatus("disconnected");
       }
 
@@ -303,6 +321,9 @@ export const useWebSocket = (enabled: boolean = true) => {
     if (currentSocket) {
       intentionalCloseRef.current.add(currentSocket);
       wsRef.current = null;
+      if (activePlaybackSocket === currentSocket) {
+        activePlaybackSocket = null;
+      }
       currentSocket.close(1000, "component disconnected");
     }
 

@@ -5,6 +5,10 @@ const DEFAULT_EXTRACTOR_ARGS = "youtube:player_client=default";
 const DEFAULT_COMMAND_TIMEOUT_MS = 45_000;
 const NON_DRC_AUDIO_FORMAT_SELECTOR =
   "bestaudio[format_id!$=-drc]/bestaudio/best";
+const M4A_AUDIO_FORMAT_SELECTOR =
+  "bestaudio[ext=m4a][format_id!$=-drc]/bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio";
+const DUAL_AUDIO_FORMAT_SELECTOR =
+  "bestaudio[format_id!$=-drc]/bestaudio/best,bestaudio[ext=m4a][format_id!$=-drc]/bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]";
 const DEFAULT_STREAM_TTL_MS = 30 * 60 * 1000;
 const STREAM_EXPIRY_SAFETY_BUFFER_MS = 10 * 60 * 1000;
 const MIN_STREAM_CACHE_TTL_MS = 2 * 60 * 1000;
@@ -141,6 +145,110 @@ export function getYtDlpCliArgs(url: string): string[] {
 
   args.push(url);
   return args;
+}
+
+export function getYtDlpDualStreamCliArgs(url: string): string[] {
+  const args = [
+    "--no-warnings",
+    "--no-playlist",
+    "-f",
+    DUAL_AUDIO_FORMAT_SELECTOR,
+    "--print",
+    "%(ext)s|%(url)s",
+  ];
+
+  const jsRuntimes = getYtDlpJsRuntimes();
+  if (jsRuntimes) {
+    args.push("--js-runtimes", jsRuntimes);
+  }
+
+  const extractorArgs = getYtDlpExtractorArgs();
+  if (extractorArgs) {
+    args.push("--extractor-args", extractorArgs);
+  }
+
+  const cookiesPath = getYtDlpCookiesPath();
+  if (cookiesPath) {
+    args.push("--cookies", cookiesPath);
+  }
+
+  args.push(url);
+  return args;
+}
+
+export function getYtDlpM4aCliArgs(url: string): string[] {
+  const args = [
+    "--no-warnings",
+    "--no-playlist",
+    "-g",
+    "-f",
+    M4A_AUDIO_FORMAT_SELECTOR,
+  ];
+
+  const jsRuntimes = getYtDlpJsRuntimes();
+  if (jsRuntimes) {
+    args.push("--js-runtimes", jsRuntimes);
+  }
+
+  const extractorArgs = getYtDlpExtractorArgs();
+  if (extractorArgs) {
+    args.push("--extractor-args", extractorArgs);
+  }
+
+  const cookiesPath = getYtDlpCookiesPath();
+  if (cookiesPath) {
+    args.push("--cookies", cookiesPath);
+  }
+
+  args.push(url);
+  return args;
+}
+
+export function parseYtDlpDualStreamOutput(stdout: string): {
+  url: string;
+  webUrl?: string;
+  webContentType?: string;
+} {
+  const lines = stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  let primaryUrl: string | null = null;
+  let m4aUrl: string | null = null;
+
+  for (const line of lines) {
+    const pipeIdx = line.indexOf("|");
+    if (pipeIdx > 0 && pipeIdx < 16) {
+      const ext = line.slice(0, pipeIdx).trim().toLowerCase();
+      const candidate = line.slice(pipeIdx + 1).trim();
+      try {
+        const parsed = new URL(candidate);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          continue;
+        }
+        if (!primaryUrl) {
+          primaryUrl = candidate;
+        }
+        if ((ext === "m4a" || ext === "mp4") && !m4aUrl) {
+          m4aUrl = candidate;
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  if (!primaryUrl) {
+    // Fallback for mocked or single-line plain URL output
+    const fallbackUrl = parseYtDlpStreamUrlOutput(stdout);
+    return { url: fallbackUrl };
+  }
+
+  return {
+    url: primaryUrl,
+    ...(m4aUrl ? { webUrl: m4aUrl, webContentType: "audio/mp4" } : {}),
+  };
 }
 
 export function parseYtDlpStreamUrlOutput(stdout: string): string {

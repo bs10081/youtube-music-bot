@@ -335,7 +335,8 @@ export type WSMessage =
   | { type: "skip" }
   | { type: "volume"; value: number }
   | { type: "seek"; value: number }
-  | { type: "audio_output"; status: AudioOutputStatus };
+  | { type: "audio_output"; status: AudioOutputStatus }
+  | { type: "web_listener"; listening: boolean };
 
 // API 回應格式
 export interface ApiResponse<T = unknown> {

@@ -1907,21 +1907,11 @@ api.post("/audio/mode", async (c) => {
       return c.json<ApiResponse>(
         {
           success: false,
-          error: "Web audio streaming is disabled by server environment (WEB_STREAM_ENABLED=false)",
+          error:
+            "Web audio streaming is disabled by server environment (WEB_STREAM_ENABLED=false)",
           code: "WEB_STREAM_DISABLED",
         },
         403,
-      );
-    }
-
-    if (mode !== "host" && !currentStatus.encoderAvailable) {
-      return c.json<ApiResponse>(
-        {
-          success: false,
-          error: "ffmpeg encoder is not available on this host",
-          code: "WEB_STREAM_ENCODER_UNAVAILABLE",
-        },
-        503,
       );
     }
 
@@ -1948,10 +1938,28 @@ api.post("/audio/mode", async (c) => {
 });
 
 /**
- * GET /api/audio/live
- * 瀏覽器即時音訊廣播串流（連續 MP3 192kbps live broadcast，所有收聽者同步收聽同一音軌）
+ * GET /api/audio/clock
+ * 極輕量 NTP 風格伺服器時間端點，供瀏覽器以 3 次 RTT 中位數校準毫秒級時鐘偏移
  */
-api.get("/audio/live", (c) => {
+api.get("/audio/clock", (c) => {
+  return c.json<ApiResponse<{ serverNowMs: number }>>(
+    {
+      success: true,
+      data: { serverNowMs: Date.now() },
+    },
+    200,
+    {
+      "Cache-Control": "no-store, no-cache",
+    },
+  );
+});
+
+/**
+ * GET /api/audio/track/:videoId
+ * 零轉碼、零拷貝 HTTP 206 Range 音訊代理（Spotify Jam / SharePlay 模式）：
+ * 直接轉發 iOS Safari / 瀏覽器原生 M4A (audio/mp4) 音訊，支援毫秒級精準 seek、背景播放與鎖定畫面進度條。
+ */
+api.get("/audio/track/:videoId", async (c) => {
   const webAudio = getWebAudioStreamService();
   const status = webAudio.getStatus();
   if (!status.featureEnabled) {
@@ -1976,30 +1984,95 @@ api.get("/audio/live", (c) => {
     );
   }
 
-  if (!status.encoderAvailable) {
+  const videoId = c.req.param("videoId")?.trim();
+  if (!videoId || !/^[A-Za-z0-9_-]{6,32}$/.test(videoId)) {
     return c.json<ApiResponse>(
       {
         success: false,
-        error: "ffmpeg encoder is not available on this host",
-        code: "WEB_STREAM_ENCODER_UNAVAILABLE",
+        error: "Invalid videoId",
       },
-      503,
+      400,
     );
   }
 
-  const stream = webAudio.createListenerStream(c.req.raw.signal);
+  const rangeHeader = c.req.header("range");
+  const musicService = getMusicService();
 
-  return new Response(stream, {
-    status: 200,
-    headers: {
-      "Content-Type": "audio/mpeg",
-      "Accept-Ranges": "none",
-      "Cache-Control": "no-store, no-cache, must-revalidate",
-      Pragma: "no-cache",
-      "X-Content-Type-Options": "nosniff",
-      "Access-Control-Allow-Origin": "*",
-    },
-  });
+  const fetchUpstream = async (url: string) => {
+    const headers: Record<string, string> = {
+      "User-Agent":
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+    };
+    if (rangeHeader) {
+      headers.Range = rangeHeader;
+    }
+    return fetch(url, {
+      headers,
+      signal: c.req.raw.signal,
+    });
+  };
+
+  try {
+    let webStream = await musicService.getWebStreamUrl(videoId);
+    let upstream = await fetchUpstream(webStream.url);
+
+    // If cached googlevideo URL returned 403/410, invalidate and re-extract once transparently
+    if (upstream.status === 403 || upstream.status === 410) {
+      await upstream.body?.cancel().catch(() => {});
+      musicService.invalidateStreamUrl(videoId);
+      webStream = await musicService.getWebStreamUrl(videoId);
+      upstream = await fetchUpstream(webStream.url);
+    }
+
+    if (!upstream.ok && upstream.status !== 206) {
+      await upstream.body?.cancel().catch(() => {});
+      return c.json<ApiResponse>(
+        {
+          success: false,
+          error: `Upstream audio CDN returned HTTP ${upstream.status}`,
+        },
+        502,
+      );
+    }
+
+    const responseHeaders = new Headers();
+    responseHeaders.set(
+      "Content-Type",
+      upstream.headers.get("content-type") || webStream.contentType || "audio/mp4",
+    );
+    responseHeaders.set("Accept-Ranges", "bytes");
+    responseHeaders.set("Cache-Control", "private, max-age=600");
+    responseHeaders.set("X-Content-Type-Options", "nosniff");
+
+    const contentLength = upstream.headers.get("content-length");
+    if (contentLength) {
+      responseHeaders.set("Content-Length", contentLength);
+    }
+    const contentRange = upstream.headers.get("content-range");
+    if (contentRange) {
+      responseHeaders.set("Content-Range", contentRange);
+    }
+
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: responseHeaders,
+    });
+  } catch (error) {
+    if (c.req.raw.signal.aborted) {
+      return new Response(null, { status: 499 });
+    }
+    console.error("Failed to proxy web audio track:", error);
+    return c.json<ApiResponse>(
+      {
+        success: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Failed to stream track audio",
+      },
+      502,
+    );
+  }
 });
 
 /**

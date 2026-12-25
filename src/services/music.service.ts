@@ -23,12 +23,16 @@ import { existsSync, mkdirSync } from "node:fs";
 import {
   getYtDlpCommandTimeoutMs,
   getYtDlpCliArgs,
+  getYtDlpDualStreamCliArgs,
   getYtDlpExecutable,
   getYtDlpFailureHint,
+  getYtDlpM4aCliArgs,
   getYtDlpMetadataArgs,
+  parseYtDlpDualStreamOutput,
   parseYtDlpStreamUrlOutput,
   resolveStreamCacheExpiresAt,
 } from "../utils/ytdlp.ts";
+import { isWebStreamFeatureEnabled } from "./web-audio-stream.service.ts";
 import { __resetAppCacheStoreForTests, getAppCacheStore } from "./app-db.ts";
 import { fetchMultiSourceLyrics } from "./lyrics.service.ts";
 import {
@@ -2251,17 +2255,34 @@ class MusicService {
 
       this.fastPathConsecutiveFailures = 0;
       const expiresAt = resolveStreamCacheExpiresAt(bestFormat.url);
+      const mp4Formats = (payload.streamingData?.adaptiveFormats ?? []).filter(
+        (f) =>
+          typeof f.url === "string" &&
+          f.url.length > 0 &&
+          typeof f.mimeType === "string" &&
+          f.mimeType.toLowerCase().startsWith("audio/mp4"),
+      );
+      mp4Formats.sort(
+        (a, b) =>
+          (b.averageBitrate ?? b.bitrate ?? 0) -
+          (a.averageBitrate ?? a.bitrate ?? 0),
+      );
+      const bestMp4 = mp4Formats[0];
       log.info("Stream URL obtained via InnerTube fast-path", {
         videoId,
         client: spec.name,
         codec: parseCodecFromMime(bestFormat.mimeType),
         bitrate: bestFormat.averageBitrate ?? bestFormat.bitrate,
         loudnessLkfs: discoveredLoudnessLkfs,
+        hasM4aWebUrl: Boolean(bestMp4?.url),
       });
 
       return {
         stream: {
           url: bestFormat.url,
+          ...(bestMp4?.url
+            ? { webUrl: bestMp4.url, webContentType: "audio/mp4" }
+            : {}),
           source: "youtubei",
           bitrate: bestFormat.averageBitrate ?? bestFormat.bitrate,
           codec: parseCodecFromMime(bestFormat.mimeType),
@@ -2391,21 +2412,101 @@ class MusicService {
 
     // L2 權威備援：yt-dlp --js-runtimes bun，同時背景平行查永久響度（0ms 額外延遲）
     log.info("Extracting stream URL via yt-dlp", { videoId });
-    const [url, loudnessResult] = await Promise.all([
-      this.getStreamUrlViaYtDlp(
-        `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
-      ),
+    const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+    const extractPromise: Promise<{
+      url: string;
+      webUrl?: string;
+      webContentType?: string;
+    }> = isWebStreamFeatureEnabled()
+      ? this.getDualStreamUrlViaYtDlp(watchUrl)
+      : this.getStreamUrlViaYtDlp(watchUrl).then((url) => ({ url }));
+    const [extracted, loudnessResult] = await Promise.all([
+      extractPromise,
       loudnessLkfs !== null
         ? Promise.resolve({ loudnessLkfs, loudnessDb })
         : this.getTrackLoudness(videoId),
     ]);
 
-    const result: StreamUrlResult = { url, source: "yt-dlp" };
+    const result: StreamUrlResult = {
+      url: extracted.url,
+      ...(extracted.webUrl
+        ? {
+            webUrl: extracted.webUrl,
+            webContentType: extracted.webContentType || "audio/mp4",
+          }
+        : {}),
+      source: "yt-dlp",
+    };
     if (loudnessResult.loudnessLkfs !== null) {
       result.loudnessLkfs = loudnessResult.loudnessLkfs;
       result.loudnessDb = loudnessResult.loudnessDb;
     }
     return result;
+  }
+
+  /**
+   * 取得 iOS Safari / 瀏覽器原生相容的 M4A (audio/mp4) 直連串流網址，
+   * 優先零延遲命中 getStreamUrl() 雙串流快取；若舊快取缺少 webUrl 則補抽一次並回寫快取。
+   */
+  async getWebStreamUrl(
+    videoId: string,
+  ): Promise<{ url: string; contentType: string }> {
+    const stream = await this.getStreamUrl(videoId);
+    if (stream.webUrl) {
+      return {
+        url: stream.webUrl,
+        contentType: stream.webContentType || "audio/mp4",
+      };
+    }
+
+    if (/[?&]mime=audio%2Fmp4\b/i.test(stream.url)) {
+      return { url: stream.url, contentType: "audio/mp4" };
+    }
+
+    log.info("Enriching cached track with iOS-native M4A web stream URL", {
+      videoId,
+    });
+    const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+    const { stdout } = await this.runYtDlpCommand(getYtDlpM4aCliArgs(watchUrl));
+    const m4aUrl = parseYtDlpStreamUrlOutput(stdout);
+    const enriched: StreamUrlResult = {
+      ...stream,
+      webUrl: m4aUrl,
+      webContentType: "audio/mp4",
+    };
+    const expiresAt =
+      enriched.expiresAt ?? resolveStreamCacheExpiresAt(m4aUrl);
+    setBoundedMap(
+      this.streamUrlCache,
+      videoId,
+      { result: enriched, expiresAt },
+      STREAM_CACHE_MAX_ENTRIES,
+    );
+    try {
+      getAppCacheStore().set("stream_url", videoId, enriched, { expiresAt });
+    } catch {
+      // Ignore cache write errors
+    }
+    return { url: m4aUrl, contentType: "audio/mp4" };
+  }
+
+  private async getDualStreamUrlViaYtDlp(url: string): Promise<{
+    url: string;
+    webUrl?: string;
+    webContentType?: string;
+  }> {
+    const { stdout } = await this.runYtDlpCommand(
+      getYtDlpDualStreamCliArgs(url),
+    );
+    const parsed = parseYtDlpDualStreamOutput(stdout);
+
+    log.info("Dual stream URLs obtained via yt-dlp CLI", {
+      source: "yt-dlp",
+      urlLength: parsed.url.length,
+      hasWebM4aUrl: Boolean(parsed.webUrl),
+    });
+
+    return parsed;
   }
 
   private async getStreamUrlViaYtDlp(url: string): Promise<string> {

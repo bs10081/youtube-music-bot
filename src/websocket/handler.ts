@@ -1,12 +1,29 @@
 import type { ServerWebSocket } from "bun";
-import type { WSMessage } from "../types/index.ts";
+import type { RoomRole, WSMessage } from "../types/index.ts";
 import { getQueueService } from "../services/queue.service.ts";
 import { getAudioOutputService } from "../services/audio-output.service.ts";
+import { getWebAudioStreamService } from "../services/web-audio-stream.service.ts";
 import { log } from "../utils/logger.ts";
 
 // 所有連接的客戶端
 const clients = new Set<ServerWebSocket<unknown>>();
+const clientIds = new WeakMap<ServerWebSocket<unknown>, string>();
+let nextClientSeq = 0;
 let websocketInitialized = false;
+
+function getClientId(ws: ServerWebSocket<unknown>): string {
+  let id = clientIds.get(ws);
+  if (!id) {
+    id = `ws-${++nextClientSeq}`;
+    clientIds.set(ws, id);
+  }
+  return id;
+}
+
+function getClientRole(ws: ServerWebSocket<unknown>): RoomRole {
+  const data = ws.data as { role?: RoomRole } | undefined;
+  return data?.role ?? "admin";
+}
 
 /**
  * 廣播訊息給所有客戶端
@@ -32,6 +49,20 @@ export function handleWebSocketMessage(
 ): void {
   try {
     const data = JSON.parse(message) as WSMessage;
+
+    // 任何角色（含純收聽者）皆可回報瀏覽器收聽狀態以精準統計在線人數
+    if (data.type === "web_listener" && typeof data.listening === "boolean") {
+      getWebAudioStreamService().setListenerState(
+        getClientId(ws),
+        data.listening,
+      );
+      return;
+    }
+
+    if (getClientRole(ws) === "listener") {
+      return;
+    }
+
     const queueService = getQueueService();
 
     switch (data.type) {
@@ -130,11 +161,16 @@ export function handleWebSocketOpen(ws: ServerWebSocket<unknown>): void {
  */
 export function handleWebSocketClose(ws: ServerWebSocket<unknown>): void {
   clients.delete(ws);
+  const id = clientIds.get(ws);
+  if (id) {
+    getWebAudioStreamService().removeListener(id);
+  }
   log.info("WebSocket client disconnected", { totalClients: clients.size });
 }
 
-// 客戶端以本地 rAF 60fps 推演播放進度；伺服器僅在狀態異動、漂移 >0.75s 或 5s 心跳時推播
+// 客戶端以本地 rAF 60fps 推演播放進度；有網頁同步收聽者時 2s 心跳供毫秒級鎖相，否則 5s
 const WS_PROGRESS_HEARTBEAT_MS = 5_000;
+const WS_PROGRESS_SYNC_HEARTBEAT_MS = 2_000;
 const WS_PROGRESS_DRIFT_THRESHOLD_SEC = 0.75;
 
 let lastBroadcastProgress: {
@@ -165,7 +201,11 @@ function shouldBroadcastWsProgress(progress: {
   }
 
   const elapsedMs = now - lastBroadcastProgress.sentAt;
-  if (elapsedMs >= WS_PROGRESS_HEARTBEAT_MS) {
+  const heartbeatMs =
+    getWebAudioStreamService().getListenerCount() > 0
+      ? WS_PROGRESS_SYNC_HEARTBEAT_MS
+      : WS_PROGRESS_HEARTBEAT_MS;
+  if (elapsedMs >= heartbeatMs) {
     return true;
   }
 

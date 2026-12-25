@@ -395,15 +395,15 @@ export function AcousticRackDialog({
                   </strong>
                   <small className="text-[11.5px] text-[var(--ink-3)]">
                     {webAudio.mode === "host"
-                      ? "僅從主機實體音響出聲（零編碼器負載）"
+                      ? "僅從主機實體音響出聲（關閉網頁同步收聽）"
                       : webAudio.mode === "web"
-                        ? "主機靜音，僅由瀏覽器 / iPhone 收聽直播串流"
-                        : "主機實體音響與網頁瀏覽器同步直播收聽"}
+                        ? "主機靜音，僅由瀏覽器 / iPhone 零轉碼直連同步收聽"
+                        : "主機原生音響與瀏覽器 / iPhone 毫秒級時鐘對齊同步收聽"}
                   </small>
                 </div>
                 {webAudio.mode !== "host" && (
                   <span className="sona-chip is-hot shrink-0">
-                    LIVE · {webAudio.listenerCount} 人
+                    SYNC · {webAudio.listenerCount} 人
                   </span>
                 )}
               </div>
@@ -419,11 +419,7 @@ export function AcousticRackDialog({
                   <button
                     key={id}
                     type="button"
-                    disabled={
-                      !connected ||
-                      busy ||
-                      (id !== "host" && !webAudio.encoderAvailable)
-                    }
+                    disabled={!connected || busy}
                     onClick={() => void handleWebAudioMode(id)}
                     className={`h-8 whitespace-nowrap rounded-[4px] border-0 px-2 text-xs font-semibold transition-colors sm:h-7 ${
                       webAudio.mode === id
@@ -435,12 +431,6 @@ export function AcousticRackDialog({
                   </button>
                 ))}
               </div>
-
-              {!webAudio.encoderAvailable && (
-                <small className="text-[11px] text-[var(--vermilion)]">
-                  主機未偵測到 ffmpeg，目前僅能使用實體音響輸出。
-                </small>
-              )}
             </div>
           )}
 

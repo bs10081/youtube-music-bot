@@ -1,52 +1,43 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   __resetWebAudioStreamServiceForTests,
   getWebAudioStreamService,
   isWebStreamFeatureEnabled,
-  mixPcmFrames,
 } from "../services/web-audio-stream.service.ts";
+import { parseYtDlpDualStreamOutput } from "../utils/ytdlp.ts";
+import { getMusicService } from "../services/music.service.ts";
 import api from "../routes/api.ts";
 
-describe("WebAudioStreamService & /api/audio/mode", () => {
+describe("Clock-Synced Web Audio Streaming (v0.20.0)", () => {
   const originalEnv = {
     WEB_STREAM_ENABLED: process.env.WEB_STREAM_ENABLED,
     AUDIO_OUTPUT_MODE_DEFAULT: process.env.AUDIO_OUTPUT_MODE_DEFAULT,
     ROOM_AUTH_ENABLED: process.env.ROOM_AUTH_ENABLED,
   };
+  const originalFetch = globalThis.fetch;
 
   afterEach(() => {
     process.env.WEB_STREAM_ENABLED = originalEnv.WEB_STREAM_ENABLED;
     process.env.AUDIO_OUTPUT_MODE_DEFAULT = originalEnv.AUDIO_OUTPUT_MODE_DEFAULT;
     process.env.ROOM_AUTH_ENABLED = originalEnv.ROOM_AUTH_ENABLED;
+    globalThis.fetch = originalFetch;
     __resetWebAudioStreamServiceForTests();
   });
 
-  test("mixPcmFrames sums stereo Int16LE frames with saturating clamp", () => {
-    const a = Buffer.alloc(8);
-    const b = Buffer.alloc(8);
-    a.writeInt16LE(25000, 0);
-    b.writeInt16LE(20000, 0); // overflows +32767 -> clamps to 32767
-    a.writeInt16LE(-25000, 2);
-    b.writeInt16LE(-20000, 2); // underflows -32768 -> clamps to -32768
-    a.writeInt16LE(1000, 4);
-    b.writeInt16LE(-400, 4); // exact 600
-    a.writeInt16LE(0, 6);
-    b.writeInt16LE(0, 6);
+  test("parseYtDlpDualStreamOutput extracts both Opus primary URL and iOS-native M4A webUrl in one pass", () => {
+    const stdout = [
+      "webm|https://rr1.googlevideo.com/videoplayback?itag=251",
+      "m4a|https://rr1.googlevideo.com/videoplayback?itag=140",
+    ].join("\n");
 
-    const mixed = mixPcmFrames([a, b], 8);
-    expect(mixed.readInt16LE(0)).toBe(32767);
-    expect(mixed.readInt16LE(2)).toBe(-32768);
-    expect(mixed.readInt16LE(4)).toBe(600);
-    expect(mixed.readInt16LE(6)).toBe(0);
-
-    // Master output gain applied directly at mixer tail (~50ms latency)
-    const half = mixPcmFrames([a, b], 8, 0.5);
-    expect(half.readInt16LE(4)).toBe(300);
-    const muted = mixPcmFrames([a, b], 8, 0);
-    expect(muted.readInt16LE(4)).toBe(0);
+    expect(parseYtDlpDualStreamOutput(stdout)).toEqual({
+      url: "https://rr1.googlevideo.com/videoplayback?itag=251",
+      webUrl: "https://rr1.googlevideo.com/videoplayback?itag=140",
+      webContentType: "audio/mp4",
+    });
   });
 
-  test("defaults to featureEnabled=false and rejects web/both mode + /api/audio/live with 403", async () => {
+  test("defaults to featureEnabled=false and rejects web/both mode + track proxy with 403", async () => {
     delete process.env.WEB_STREAM_ENABLED;
     delete process.env.ROOM_AUTH_ENABLED;
     __resetWebAudioStreamServiceForTests();
@@ -60,58 +51,105 @@ describe("WebAudioStreamService & /api/audio/mode", () => {
       new Request("http://localhost/audio/mode", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "web" }),
+        body: JSON.stringify({ mode: "both" }),
       }),
     );
     expect(modeRes.status).toBe(403);
 
-    const liveRes = await api.fetch(new Request("http://localhost/audio/live"));
-    expect(liveRes.status).toBe(403);
+    const trackRes = await api.fetch(
+      new Request("http://localhost/audio/track/IYOfGK5Zos4"),
+    );
+    expect(trackRes.status).toBe(403);
   });
 
-  test("allows switching host -> web -> both (lazy zero-overhead until listener connects) -> host", async () => {
+  test("host <-> both requires ZERO host mpv respawn; only web mode mutes host (--ao=null)", () => {
     process.env.WEB_STREAM_ENABLED = "true";
     process.env.AUDIO_OUTPUT_MODE_DEFAULT = "host";
-    delete process.env.ROOM_AUTH_ENABLED;
     __resetWebAudioStreamServiceForTests();
 
     const svc = getWebAudioStreamService();
-    expect(svc.getStatus().featureEnabled).toBe(true);
-    expect(svc.getMode()).toBe("host");
-    expect(svc.isUsingPcmBus()).toBe(false);
+    expect(svc.isHostMuted()).toBe(false);
 
-    // Host mode cannot stream /audio/live -> 409
-    const inactiveRes = await api.fetch(new Request("http://localhost/audio/live"));
-    expect(inactiveRes.status).toBe(409);
+    // host -> both: host audio stays 100% native ALSA/CoreAudio (no respawn!)
+    const rBoth = svc.setMode("both");
+    expect(rBoth.changed).toBe(true);
+    expect(rBoth.hostAudioTopologyChanged).toBe(false);
+    expect(svc.isHostMuted()).toBe(false);
+    expect(svc.isWebListeningAllowed()).toBe(true);
 
-    const r1 = svc.setMode("web");
-    expect(r1.changed).toBe(true);
-    expect(r1.busTopologyChanged).toBe(true);
-    expect(svc.isUsingPcmBus()).toBe(true);
+    // Track listener presence accurately via WS client IDs
+    svc.setListenerState("ws-1", true);
+    svc.setListenerState("ws-2", true);
+    expect(svc.getListenerCount()).toBe(2);
+    svc.removeListener("ws-1");
+    expect(svc.getListenerCount()).toBe(1);
 
-    // Switching to both with 0 listeners drops back to zero-overhead native host audio!
-    const r2 = svc.setMode("both");
-    expect(r2.changed).toBe(true);
-    expect(r2.busTopologyChanged).toBe(true);
-    expect(svc.getMode()).toBe("both");
-    expect(svc.isUsingPcmBus()).toBe(false);
+    // both -> web: host switches to --ao=null (topology changes)
+    const rWeb = svc.setMode("web");
+    expect(rWeb.changed).toBe(true);
+    expect(rWeb.hostAudioTopologyChanged).toBe(true);
+    expect(svc.isHostMuted()).toBe(true);
 
-    // Connecting first web listener lazily activates PCM bus
-    let activatedCount = 0;
-    svc.onBusActivationNeeded(() => {
-      activatedCount += 1;
+    // web -> host: clears listeners and returns to native host speakers
+    const rHost = svc.setMode("host");
+    expect(rHost.changed).toBe(true);
+    expect(rHost.hostAudioTopologyChanged).toBe(true);
+    expect(svc.isHostMuted()).toBe(false);
+    expect(svc.getListenerCount()).toBe(0);
+  });
+
+  test("GET /api/audio/clock returns serverNowMs and GET /api/audio/track/:videoId proxies HTTP 206 Range bytes", async () => {
+    process.env.WEB_STREAM_ENABLED = "true";
+    process.env.AUDIO_OUTPUT_MODE_DEFAULT = "both";
+    delete process.env.ROOM_AUTH_ENABLED;
+    __resetWebAudioStreamServiceForTests();
+
+    const clockRes = await api.fetch(new Request("http://localhost/audio/clock"));
+    expect(clockRes.status).toBe(200);
+    const clockJson = (await clockRes.json()) as {
+      success: boolean;
+      data: { serverNowMs: number };
+    };
+    expect(clockJson.success).toBe(true);
+    expect(typeof clockJson.data.serverNowMs).toBe("number");
+
+    const musicSpy = spyOn(getMusicService(), "getWebStreamUrl").mockResolvedValue({
+      url: "https://cdn.example.test/audio.m4a",
+      contentType: "audio/mp4",
     });
-    const abort = new AbortController();
-    const stream = svc.createListenerStream(abort.signal);
-    const reader = stream.getReader();
-    expect(svc.isUsingPcmBus()).toBe(true);
-    expect(activatedCount).toBe(1);
-    abort.abort();
-    await reader.cancel().catch(() => {});
 
-    const r3 = svc.setMode("host");
-    expect(r3.changed).toBe(true);
-    expect(r3.busTopologyChanged).toBe(true);
-    expect(svc.isUsingPcmBus()).toBe(false);
+    let capturedRange: string | null = null;
+    globalThis.fetch = (async (
+      _input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const headers = new Headers(init?.headers);
+      capturedRange = headers.get("range");
+      return new Response(new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7]), {
+        status: 206,
+        headers: {
+          "Content-Type": "audio/mp4",
+          "Content-Range": "bytes 0-7/1024",
+          "Content-Length": "8",
+        },
+      });
+    }) as typeof fetch;
+
+    try {
+      const trackRes = await api.fetch(
+        new Request("http://localhost/audio/track/IYOfGK5Zos4", {
+          headers: { Range: "bytes=0-7" },
+        }),
+      );
+      expect(trackRes.status).toBe(206);
+      expect(capturedRange ?? "").toBe("bytes=0-7");
+      expect(trackRes.headers.get("content-type")).toBe("audio/mp4");
+      expect(trackRes.headers.get("accept-ranges")).toBe("bytes");
+      expect(trackRes.headers.get("content-range")).toBe("bytes 0-7/1024");
+      const bytes = new Uint8Array(await trackRes.arrayBuffer());
+      expect(bytes.byteLength).toBe(8);
+    } finally {
+      musicSpy.mockRestore();
+    }
   });
 });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { usePlayerStore } from "@/stores/playerStore";
+import { getLivePlaybackPosition, usePlayerStore } from "@/stores/playerStore";
+import { sendPlaybackSocketMessage } from "@/hooks/useWebSocket";
 import { api } from "@/services/api";
 
 export interface WebAudioListenerHandle {
@@ -15,21 +16,102 @@ export interface WebAudioListenerHandle {
   toggleLocalMute: () => void;
 }
 
+export type SyncAdjustment =
+  | { kind: "locked"; playbackRate: 1 }
+  | { kind: "elastic"; playbackRate: number }
+  | { kind: "seek"; seekTo: number };
+
+const LOCK_THRESHOLD_SEC = 0.08;
+const ELASTIC_MAX_DRIFT_SEC = 0.6;
+const SEEK_LEAD_SEC = 0.05;
+const SYNC_INTERVAL_MS = 400;
+const CLOCK_RECALIBRATE_INTERVAL_MS = 5 * 60 * 1000;
+
+/**
+ * Pure 3-zone phase-lock drift controller (Spotify Jam / Sonos / SharePlay model):
+ * - |drift| < 80ms: locked at 1.00x (imperceptible)
+ * - 80ms <= |drift| <= 600ms: pitch-preserving elastic glide (0.94x - 1.06x)
+ * - |drift| > 600ms: instant HTTP 206 Range seek to live room edge
+ */
+export function computeSyncAdjustment(
+  audioCurrentTime: number,
+  targetPosition: number,
+): SyncAdjustment {
+  if (
+    !Number.isFinite(audioCurrentTime) ||
+    !Number.isFinite(targetPosition) ||
+    targetPosition < 0
+  ) {
+    return { kind: "locked", playbackRate: 1 };
+  }
+
+  const drift = audioCurrentTime - targetPosition;
+  const absDrift = Math.abs(drift);
+
+  if (absDrift < LOCK_THRESHOLD_SEC) {
+    return { kind: "locked", playbackRate: 1 };
+  }
+
+  if (absDrift <= ELASTIC_MAX_DRIFT_SEC) {
+    const rawRate = 1.0 - drift * 0.3;
+    const clampedRate = Math.max(0.94, Math.min(1.06, Math.round(rawRate * 1000) / 1000));
+    return { kind: "elastic", playbackRate: clampedRate };
+  }
+
+  return {
+    kind: "seek",
+    seekTo: Math.max(0, targetPosition + SEEK_LEAD_SEC),
+  };
+}
+
+function buildTrackAudioUrl(videoId: string): string {
+  return `/api/audio/track/${encodeURIComponent(videoId)}`;
+}
+
+async function sampleServerClockOnce(): Promise<{
+  serverNowAtPerfZeroMs: number;
+  rttMs: number;
+} | null> {
+  try {
+    const t0 = performance.now();
+    const res = await fetch("/api/audio/clock", {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    const t1 = performance.now();
+    if (!res.ok) return null;
+    const payload = (await res.json()) as {
+      success?: boolean;
+      data?: { serverNowMs?: number };
+    };
+    const serverNowMs = payload.data?.serverNowMs;
+    if (typeof serverNowMs !== "number" || !Number.isFinite(serverNowMs)) {
+      return null;
+    }
+    const rttMs = Math.max(0, t1 - t0);
+    // Estimate server epoch at performance.now() === 0 (immune to local wall-clock jumps)
+    const serverNowAtPerfZeroMs = serverNowMs - (t0 + rttMs / 2);
+    return { serverNowAtPerfZeroMs, rttMs };
+  } catch {
+    return null;
+  }
+}
+
 export function useWebAudioListener(options?: {
   canControlRoom?: boolean;
 }): WebAudioListenerHandle {
   const canControlRoom = options?.canControlRoom ?? true;
+  const connectionStatus = usePlayerStore((s) => s.connectionStatus);
   const webAudio = usePlayerStore((s) => s.playbackState.webAudio);
   const currentTrack = usePlayerStore((s) => s.playbackState.currentTrack);
   const isRoomPlaying = usePlayerStore((s) => s.playbackState.isPlaying);
+  const isLoadingTrack = usePlayerStore((s) => s.isLoadingTrack);
+  const preloadedTrackId = usePlayerStore((s) => s.playbackState.preloadedTrackId);
 
   const featureEnabled = Boolean(webAudio?.featureEnabled);
   const mode = webAudio?.mode ?? "host";
   const listenerCount = webAudio?.listenerCount ?? 0;
-  const streamUrl = webAudio?.streamUrl || "/api/audio/live";
-  const encoderAvailable = webAudio?.encoderAvailable ?? true;
-  const streamAvailable =
-    featureEnabled && mode !== "host" && encoderAvailable;
+  const streamAvailable = featureEnabled && mode !== "host";
 
   const [isListening, setIsListening] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
@@ -38,42 +120,54 @@ export function useWebAudioListener(options?: {
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const desiredListeningRef = useRef(false);
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const streamAvailableRef = useRef(streamAvailable);
-  const streamUrlRef = useRef(streamUrl);
+  const loadedTrackIdRef = useRef<string | null>(null);
+  const lastSeekAtRef = useRef(0);
+  const serverNowAtPerfZeroRef = useRef<number | null>(null);
+  const warmedTrackIdsRef = useRef(new Set<string>());
 
-  useEffect(() => {
-    streamAvailableRef.current = streamAvailable;
-    streamUrlRef.current = streamUrl;
-  }, [streamAvailable, streamUrl]);
-
-  const clearReconnectTimer = useCallback(() => {
-    if (reconnectTimerRef.current) {
-      clearTimeout(reconnectTimerRef.current);
-      reconnectTimerRef.current = null;
+  const computeAuthoritativeTargetPosition = useCallback((): number => {
+    const store = usePlayerStore.getState();
+    const { playbackState, isLoadingTrack: loading } = store;
+    if (loading || !playbackState.currentTrack) {
+      return 0;
     }
+    if (!playbackState.isPlaying) {
+      return Math.max(0, playbackState.position);
+    }
+
+    // Prefer NTP-calibrated server clock when syncedAt is present; fall back to local anchor
+    if (
+      serverNowAtPerfZeroRef.current !== null &&
+      typeof playbackState.syncedAt === "number" &&
+      Number.isFinite(playbackState.syncedAt)
+    ) {
+      const estimatedServerNowMs =
+        serverNowAtPerfZeroRef.current + performance.now();
+      const elapsedSec = Math.max(
+        0,
+        (estimatedServerNowMs - playbackState.syncedAt) / 1000,
+      );
+      const next = playbackState.position + elapsedSec;
+      return playbackState.duration > 0
+        ? Math.min(playbackState.duration, next)
+        : next;
+    }
+
+    return getLivePlaybackPosition(store);
   }, []);
 
-  const detachAudioElement = useCallback(() => {
-    clearReconnectTimer();
-    const el = audioRef.current;
-    if (!el) return;
-    try {
-      el.pause();
-      el.removeAttribute("src");
-      el.load();
-    } catch {
-      // Ignore detach errors in non-browser/test environments
+  const calibrateClock = useCallback(async () => {
+    let best: { serverNowAtPerfZeroMs: number; rttMs: number } | null = null;
+    for (let i = 0; i < 3; i++) {
+      const sample = await sampleServerClockOnce();
+      if (sample && (!best || sample.rttMs < best.rttMs)) {
+        best = sample;
+      }
     }
-  }, [clearReconnectTimer]);
-
-  const stopListening = useCallback(() => {
-    desiredListeningRef.current = false;
-    detachAudioElement();
-    setIsListening(false);
-    setIsConnecting(false);
-    setErrorMessage(null);
-  }, [detachAudioElement]);
+    if (best) {
+      serverNowAtPerfZeroRef.current = best.serverNowAtPerfZeroMs;
+    }
+  }, []);
 
   const ensureAudioElement = useCallback((): HTMLAudioElement | null => {
     if (typeof Audio === "undefined") {
@@ -84,52 +178,137 @@ export function useWebAudioListener(options?: {
     }
 
     const audio = new Audio();
-    audio.preload = "none";
+    audio.preload = "auto";
     audio.setAttribute("playsinline", "true");
-
-    const scheduleReconnect = () => {
-      if (!desiredListeningRef.current || !streamAvailableRef.current) {
-        return;
-      }
-      clearReconnectTimer();
-      setIsConnecting(true);
-      reconnectTimerRef.current = setTimeout(() => {
-        if (!desiredListeningRef.current || !streamAvailableRef.current) {
-          return;
-        }
-        const sep = streamUrlRef.current.includes("?") ? "&" : "?";
-        audio.src = `${streamUrlRef.current}${sep}t=${Date.now()}`;
-        void audio.play().catch(() => {
-          // If auto-reconnect blocked by browser policy, stop gracefully
-          desiredListeningRef.current = false;
-          setIsListening(false);
-          setIsConnecting(false);
-        });
-      }, 1500);
+    // Preserve vocal pitch during subtle 0.94x - 1.06x elastic drift catch-up
+    const audioWithPitch = audio as HTMLAudioElement & {
+      preservesPitch?: boolean;
+      webkitPreservesPitch?: boolean;
     };
+    audioWithPitch.preservesPitch = true;
+    audioWithPitch.webkitPreservesPitch = true;
 
     audio.addEventListener("playing", () => {
       if (!desiredListeningRef.current) return;
-      setIsListening(true);
       setIsConnecting(false);
       setErrorMessage(null);
     });
 
     audio.addEventListener("waiting", () => {
       if (!desiredListeningRef.current) return;
-      setIsConnecting(true);
+      if (usePlayerStore.getState().playbackState.isPlaying) {
+        setIsConnecting(true);
+      }
     });
 
-    audio.addEventListener("ended", scheduleReconnect);
-    audio.addEventListener("error", scheduleReconnect);
+    audio.addEventListener("canplay", () => {
+      if (!desiredListeningRef.current) return;
+      setIsConnecting(false);
+    });
 
     audioRef.current = audio;
     return audio;
-  }, [clearReconnectTimer]);
+  }, []);
+
+  const detachAudioElement = useCallback(() => {
+    loadedTrackIdRef.current = null;
+    const el = audioRef.current;
+    if (!el) return;
+    try {
+      el.pause();
+      el.playbackRate = 1.0;
+      el.removeAttribute("src");
+      el.load();
+    } catch {
+      // Ignore detach errors in non-browser/test environments
+    }
+  }, []);
+
+  const syncAudioToTrackAndRoom = useCallback(
+    async (
+      audio: HTMLAudioElement,
+      videoId: string | null,
+      shouldPlay: boolean,
+      forceSeek: boolean = false,
+    ) => {
+      if (!videoId) {
+        audio.pause();
+        loadedTrackIdRef.current = null;
+        setIsConnecting(false);
+        return;
+      }
+
+      const targetPos = computeAuthoritativeTargetPosition();
+      const trackChanged = loadedTrackIdRef.current !== videoId;
+
+      if (trackChanged) {
+        loadedTrackIdRef.current = videoId;
+        setIsConnecting(shouldPlay);
+        audio.playbackRate = 1.0;
+        audio.src = buildTrackAudioUrl(videoId);
+        audio.load();
+
+        const seekOnceMetadataReady = () => {
+          if (loadedTrackIdRef.current !== videoId) return;
+          const pos = computeAuthoritativeTargetPosition();
+          if (pos > 0.25 && Number.isFinite(audio.duration) && pos < audio.duration - 0.5) {
+            try {
+              audio.currentTime = pos + SEEK_LEAD_SEC;
+              lastSeekAtRef.current = performance.now();
+            } catch {
+              // Ignore seek before buffer ready
+            }
+          }
+        };
+
+        audio.addEventListener("loadedmetadata", seekOnceMetadataReady, {
+          once: true,
+        });
+      } else if (forceSeek && audio.readyState >= 1) {
+        try {
+          if (Math.abs(audio.currentTime - targetPos) > 0.25) {
+            audio.currentTime = Math.max(0, targetPos + SEEK_LEAD_SEC);
+            lastSeekAtRef.current = performance.now();
+          }
+        } catch {
+          // Ignore seek errors
+        }
+      }
+
+      audio.muted = localMuted;
+
+      if (shouldPlay) {
+        try {
+          await audio.play();
+          setIsConnecting(false);
+          setErrorMessage(null);
+        } catch (err) {
+          setIsConnecting(false);
+          setErrorMessage(
+            err instanceof Error ? err.message : "無法啟動網頁音訊播放",
+          );
+        }
+      } else {
+        audio.pause();
+        audio.playbackRate = 1.0;
+        setIsConnecting(false);
+      }
+    },
+    [computeAuthoritativeTargetPosition, localMuted],
+  );
+
+  const stopListening = useCallback(() => {
+    desiredListeningRef.current = false;
+    detachAudioElement();
+    sendPlaybackSocketMessage({ type: "web_listener", listening: false });
+    setIsListening(false);
+    setIsConnecting(false);
+    setErrorMessage(null);
+  }, [detachAudioElement]);
 
   const startListening = useCallback(async () => {
-    if (!streamAvailableRef.current) {
-      setErrorMessage("目前未開啟網頁串流模式");
+    if (!streamAvailable) {
+      setErrorMessage("目前未開啟網頁同步收聽模式");
       return;
     }
     const audio = ensureAudioElement();
@@ -138,43 +317,49 @@ export function useWebAudioListener(options?: {
       return;
     }
 
-    clearReconnectTimer();
     desiredListeningRef.current = true;
-    setIsConnecting(true);
+    setIsListening(true);
     setErrorMessage(null);
+    sendPlaybackSocketMessage({ type: "web_listener", listening: true });
 
-    const sep = streamUrlRef.current.includes("?") ? "&" : "?";
-    audio.src = `${streamUrlRef.current}${sep}t=${Date.now()}`;
-    audio.muted = localMuted || !isRoomPlaying;
+    // Kick off NTP clock calibration in parallel (does not block iOS user-gesture audio.play()!)
+    void calibrateClock();
 
-    try {
-      await audio.play();
-      setIsListening(true);
+    const store = usePlayerStore.getState();
+    const activeVideoId = store.playbackState.currentTrack?.videoId ?? null;
+    const shouldPlay =
+      Boolean(activeVideoId) &&
+      store.playbackState.isPlaying &&
+      !store.isLoadingTrack;
+
+    if (activeVideoId) {
+      await syncAudioToTrackAndRoom(audio, activeVideoId, shouldPlay, true);
+    } else {
+      // Unlock <audio> inside the user gesture with a tiny silent WAV so iOS Safari auto-starts when the first track begins
+      try {
+        audio.src =
+          "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+        await audio.play();
+        audio.pause();
+      } catch {
+        // Ignore silent unlock errors in restricted/test environments
+      }
       setIsConnecting(false);
-    } catch (err) {
-      desiredListeningRef.current = false;
-      detachAudioElement();
-      setIsListening(false);
-      setIsConnecting(false);
-      setErrorMessage(
-        err instanceof Error ? err.message : "無法啟動網頁音訊串流",
-      );
     }
   }, [
-    clearReconnectTimer,
-    detachAudioElement,
+    calibrateClock,
     ensureAudioElement,
-    isRoomPlaying,
-    localMuted,
+    streamAvailable,
+    syncAudioToTrackAndRoom,
   ]);
 
   const toggleListening = useCallback(async () => {
-    if (desiredListeningRef.current || isListening || isConnecting) {
+    if (desiredListeningRef.current || isListening) {
       stopListening();
       return;
     }
     await startListening();
-  }, [isConnecting, isListening, startListening, stopListening]);
+  }, [isListening, startListening, stopListening]);
 
   const toggleLocalMute = useCallback(() => {
     setLocalMuted((prev) => {
@@ -186,18 +371,120 @@ export function useWebAudioListener(options?: {
     });
   }, []);
 
-  // Instant mute on room pause (keeps Safari <audio> gesture alive without 2s native buffer tail!)
+  // Re-announce listener presence & recalibrate clock whenever WebSocket reconnects
   useEffect(() => {
-    const el = audioRef.current;
-    if (!el || !isListening) return;
-    el.muted = localMuted || !isRoomPlaying;
-  }, [isListening, isRoomPlaying, localMuted]);
+    if (connectionStatus === "connected" && isListening) {
+      sendPlaybackSocketMessage({ type: "web_listener", listening: true });
+      void calibrateClock();
+    }
+  }, [connectionStatus, isListening, calibrateClock]);
 
-  // Automatically drop stream if server switches back to host-only mode
+  // Periodic NTP clock recalibration while listening
+  useEffect(() => {
+    if (!isListening) return;
+    const timer = setInterval(() => {
+      void calibrateClock();
+    }, CLOCK_RECALIBRATE_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [isListening, calibrateClock]);
+
+  // React to track changes & play/pause state transitions instantly
+  useEffect(() => {
+    if (!isListening || !desiredListeningRef.current) return;
+    const audio = ensureAudioElement();
+    if (!audio) return;
+
+    const videoId = currentTrack?.videoId ?? null;
+    const shouldPlay = Boolean(videoId) && isRoomPlaying && !isLoadingTrack;
+    const timer = window.setTimeout(() => {
+      void syncAudioToTrackAndRoom(audio, videoId, shouldPlay, shouldPlay);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [
+    isListening,
+    currentTrack?.videoId,
+    isRoomPlaying,
+    isLoadingTrack,
+    ensureAudioElement,
+    syncAudioToTrackAndRoom,
+  ]);
+
+  // Pre-warm the next preloaded track's M4A URL on the backend so transitions are instant
+  useEffect(() => {
+    if (!isListening || !preloadedTrackId) return;
+    if (warmedTrackIdsRef.current.has(preloadedTrackId)) return;
+    warmedTrackIdsRef.current.add(preloadedTrackId);
+    if (warmedTrackIdsRef.current.size > 40) {
+      warmedTrackIdsRef.current.clear();
+      warmedTrackIdsRef.current.add(preloadedTrackId);
+    }
+    void fetch(buildTrackAudioUrl(preloadedTrackId), {
+      credentials: "same-origin",
+      headers: { Range: "bytes=0-1023" },
+    })
+      .then((res) => res.body?.cancel().catch(() => {}))
+      .catch(() => {});
+  }, [isListening, preloadedTrackId]);
+
+  // 400ms Phase-Lock Drift Controller (keeps iPhone within ±50-80ms of Host speakers!)
+  useEffect(() => {
+    if (!isListening) return;
+    const timer = setInterval(() => {
+      const audio = audioRef.current;
+      const store = usePlayerStore.getState();
+      if (
+        !audio ||
+        !desiredListeningRef.current ||
+        !store.playbackState.currentTrack ||
+        !store.playbackState.isPlaying ||
+        store.isLoadingTrack ||
+        audio.paused ||
+        audio.readyState < 2
+      ) {
+        return;
+      }
+
+      const targetPos = computeAuthoritativeTargetPosition();
+      const adj = computeSyncAdjustment(audio.currentTime, targetPos);
+
+      if (adj.kind === "locked") {
+        if (audio.playbackRate !== 1.0) {
+          audio.playbackRate = 1.0;
+        }
+      } else if (adj.kind === "elastic") {
+        if (Math.abs(audio.playbackRate - adj.playbackRate) > 0.005) {
+          audio.playbackRate = adj.playbackRate;
+        }
+      } else if (adj.kind === "seek") {
+        // Avoid rapid seek loops while buffering
+        const now = performance.now();
+        if (now - lastSeekAtRef.current < 1500) {
+          return;
+        }
+        if (
+          Number.isFinite(audio.duration) &&
+          adj.seekTo < Math.max(0, audio.duration - 0.5)
+        ) {
+          try {
+            audio.playbackRate = 1.0;
+            audio.currentTime = adj.seekTo;
+            lastSeekAtRef.current = now;
+          } catch {
+            // Ignore seek failure
+          }
+        }
+      }
+    }, SYNC_INTERVAL_MS);
+
+    return () => clearInterval(timer);
+  }, [isListening, computeAuthoritativeTargetPosition]);
+
+  // Automatically stop listening if server switches back to host-only mode
   useEffect(() => {
     if (!streamAvailable && desiredListeningRef.current) {
       desiredListeningRef.current = false;
       detachAudioElement();
+      sendPlaybackSocketMessage({ type: "web_listener", listening: false });
       const timer = setTimeout(() => {
         setIsListening(false);
         setIsConnecting(false);
@@ -209,12 +496,15 @@ export function useWebAudioListener(options?: {
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      if (desiredListeningRef.current) {
+        sendPlaybackSocketMessage({ type: "web_listener", listening: false });
+      }
       desiredListeningRef.current = false;
       detachAudioElement();
     };
   }, [detachAudioElement]);
 
-  // iOS / Desktop Lock-Screen Media Session integration while listening
+  // Full native iOS / Desktop Lock-Screen MediaSession (with real duration & scrubber!)
   useEffect(() => {
     if (
       typeof navigator === "undefined" ||
@@ -237,7 +527,7 @@ export function useWebAudioListener(options?: {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: currentTrack.title,
         artist: currentTrack.artist,
-        album: currentTrack.album?.name || "SONA Live Room",
+        album: currentTrack.album?.name || "SONA Sound Room",
         artwork: currentTrack.thumbnail
           ? [
               {
@@ -248,6 +538,25 @@ export function useWebAudioListener(options?: {
             ]
           : [],
       });
+
+      const store = usePlayerStore.getState();
+      const dur = store.playbackState.duration || currentTrack.duration;
+      const pos = computeAuthoritativeTargetPosition();
+      if (
+        typeof navigator.mediaSession.setPositionState === "function" &&
+        Number.isFinite(dur) &&
+        dur > 0
+      ) {
+        try {
+          navigator.mediaSession.setPositionState({
+            duration: dur,
+            playbackRate: isRoomPlaying ? 1 : 0,
+            position: Math.max(0, Math.min(dur, pos)),
+          });
+        } catch {
+          // Ignore MediaSession position errors
+        }
+      }
     }
 
     try {
@@ -255,8 +564,7 @@ export function useWebAudioListener(options?: {
         if (canControlRoom) {
           void api.play();
         } else if (audioRef.current) {
-          audioRef.current.muted = false;
-          setLocalMuted(false);
+          void audioRef.current.play().catch(() => {});
         }
       });
       navigator.mediaSession.setActionHandler("pause", () => {
@@ -274,10 +582,27 @@ export function useWebAudioListener(options?: {
             }
           : null,
       );
+      navigator.mediaSession.setActionHandler(
+        "seekto",
+        canControlRoom
+          ? (details) => {
+              if (typeof details.seekTime === "number") {
+                void api.seek(details.seekTime);
+              }
+            }
+          : null,
+      );
     } catch {
       // Some browsers restrict specific MediaSession actions
     }
-  }, [canControlRoom, currentTrack, isListening, isRoomPlaying, stopListening]);
+  }, [
+    canControlRoom,
+    computeAuthoritativeTargetPosition,
+    currentTrack,
+    isListening,
+    isRoomPlaying,
+    stopListening,
+  ]);
 
   return {
     streamAvailable,

@@ -4,6 +4,7 @@ import { expect, test, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AcousticRackDialog } from "../src/sona/AcousticRackDialog";
+import { computeSyncAdjustment } from "../src/hooks/useWebAudioListener";
 import { CratesPane } from "../src/sona/CratesPane";
 import { LiveDeck } from "../src/sona/LiveDeck";
 import { QueuePane } from "../src/sona/QueuePane";
@@ -417,4 +418,35 @@ test("AcousticRackDialog hides audio output mode selector when WEB_STREAM_ENABLE
   expect(screen.getByText("音訊輸出模式")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "同步廣播", hidden: true }));
   await waitFor(() => expect(setModeSpy).toHaveBeenCalledWith("both"));
+});
+
+test("computeSyncAdjustment implements 3-zone Spotify-style clock phase lock (locked / elastic / seek)", () => {
+  // Zone 1: |drift| < 80ms -> locked 1.00x
+  expect(computeSyncAdjustment(10.04, 10.0)).toEqual({
+    kind: "locked",
+    playbackRate: 1,
+  });
+
+  // Zone 2: behind by 250ms -> elastic speed-up (> 1.0, <= 1.06)
+  const catchUp = computeSyncAdjustment(9.75, 10.0);
+  expect(catchUp.kind).toBe("elastic");
+  if (catchUp.kind === "elastic") {
+    expect(catchUp.playbackRate).toBeGreaterThan(1.0);
+    expect(catchUp.playbackRate).toBeLessThanOrEqual(1.06);
+  }
+
+  // Zone 2: ahead by 250ms -> elastic slow-down (< 1.0, >= 0.94)
+  const slowDown = computeSyncAdjustment(10.25, 10.0);
+  expect(slowDown.kind).toBe("elastic");
+  if (slowDown.kind === "elastic") {
+    expect(slowDown.playbackRate).toBeLessThan(1.0);
+    expect(slowDown.playbackRate).toBeGreaterThanOrEqual(0.94);
+  }
+
+  // Zone 3: > 600ms off -> instant Range seek with small lead
+  const hardSeek = computeSyncAdjustment(5.0, 20.0);
+  expect(hardSeek.kind).toBe("seek");
+  if (hardSeek.kind === "seek") {
+    expect(hardSeek.seekTo).toBeCloseTo(20.05, 2);
+  }
 });

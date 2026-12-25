@@ -301,7 +301,8 @@ export type WSMessage =
   | { type: "skip" }
   | { type: "volume"; value: number }
   | { type: "seek"; value: number }
-  | { type: "audio_output"; status: AudioOutputStatus };
+  | { type: "audio_output"; status: AudioOutputStatus }
+  | { type: "web_listener"; listening: boolean };
 
 // API 回應格式
 export interface ApiResponse<T = unknown> {
@@ -314,6 +315,9 @@ export interface ApiResponse<T = unknown> {
 // 串流 URL 結果
 export interface StreamUrlResult {
   url: string;
+  /** iOS Safari / 瀏覽器原生 M4A (audio/mp4) 直連網址，供零轉碼 HTTP 206 Range 同步串流使用 */
+  webUrl?: string;
+  webContentType?: string;
   source: "youtubei" | "invidious" | "yt-dlp";
   bitrate?: number;
   codec?: string;

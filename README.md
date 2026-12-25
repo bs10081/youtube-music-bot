@@ -1,310 +1,77 @@
-# YouTube Music 點歌機器人 WebUI
+<p align="center">
+  <img src="frontend/public/og-banner.jpg" alt="SONA · Spatial Sound Room" width="100%" />
+</p>
 
-一個基於 Web 的 YouTube Music 點歌系統，用戶可以透過瀏覽器搜尋、點歌和控制播放，音訊則透過連接的音箱輸出。
+# SONA · Spatial Sound Room
 
-## 功能特色
+> 一座專為共享空間與私人書房打造的黑膠聆聽室 WebUI —— 基於 YouTube Music、Bun、Hono 與 mpv，結合 **Swiss Acoustic Monolith** 設計系統、**主機與瀏覽器毫秒級同步收聽**、**限定彩膠唱盤**、**原生 AI Agent 接入（Remote MCP / Tokenbar / CLI）** 與 **樹莓派 3B 等級低資源極致最佳化**。
 
-- 🔍 **搜尋歌曲**：透過歌曲名稱、歌手或 YouTube 連結搜尋
-- 🎵 **點歌系統**：加入歌曲到播放清單
-- 🎮 **播放控制**：播放/暫停、下一首、音量調整
-- 📋 **播放清單**：查看和管理排隊中的歌曲
-- 📝 **同步歌詞**：即時顯示歌詞（支援 LRC 格式）
-- 🔄 **即時同步**：透過 WebSocket 即時更新所有客戶端的狀態
-- 🔉 **音量平衡**：依 YouTube loudness metadata 自動衰減偏 loud 的歌曲，不會提高主音量或額外放大較安靜的曲目
-- 💾 **持久化同步 Session**：容器重啟後保留配對關係，不需要重新配對
-- 🏷️ **版本可見性**：前端 Header 與後端 API 會顯示目前系統版本與 Git SHA
+![Version](https://img.shields.io/badge/version-0.21.1-ff4d1a?style=flat-square)
+![Runtime](https://img.shields.io/badge/runtime-Bun-f5f3ee?style=flat-square)
+![Frontend](https://img.shields.io/badge/frontend-React%2019%20%2B%20Vite-141418?style=flat-square)
+![Registry](https://img.shields.io/badge/image-GHCR%20amd64%20%2F%20arm64-0e0e11?style=flat-square)
 
-## 播放技術原理
+---
 
-目前播放鏈路採用「多層 fallback」設計，目標是在 YouTube 對不同 IP、不同 client profile 行為不一致時，仍盡量保持可播放。
+## 核心特色
 
-### 後端播放流程
+### 1. SONA 設計系統與全套 PWA 體驗
+- **雙腔體黑膠主控台（Split-Chamber Monolith）**：從零重構的視覺語言（靈感源自 Braun Atelier、Dieter Rams 與東京黑膠聆聽室），提供 **Carbon Atelier（夜幕碳黑）** 與 **Alabaster（溫潤石膏）** 雙主題與動態 OKLCH 專輯色域光暈。
+- **限定彩膠 × 智慧封面適配**：依每張專輯色調動態壓製半透明煙燻彩膠（亦支援切換經典 180g 黑膠）；自動偵測 YouTube 影片縮圖比例，1:1 專輯封面以純淨唱片封套呈現，16:9 MV 則自動套用專屬 `VIDEO EDITION` 裱框。
+- **內建影院舞台（`/stage`）**：無需額外啟動 `folia-web` 容器，內建全螢幕舞台模式，完整自適應 MacBook 16:10、桌機 16:9、4K（3840×2160）與手機直／橫向雙欄版面。
+- **完整 PWA 與分享預覽**：內建 `manifest.webmanifest`、iOS 主畫面圖示（`apple-touch-icon`）、Android Maskable Icon、高對比光學向量 `favicon.svg` 與 `1200×630` OpenGraph 分享縮圖。
 
-1. 前端透過 `POST /api/queue`、`POST /api/mix` 或 radio 補歌，把 `Track` 送進 `QueueService`
-2. `QueueService.playNext()` 取出下一首歌，先呼叫 `MusicService.getStreamUrl(videoId)`
-3. `MusicService.getStreamUrl()` 使用 `yt-dlp -g`，交由上游選擇可用的 YouTube client
-4. `youtubei.js` 負責搜尋、歌詞與中繼資料；不執行未提供隔離 evaluator 的 direct decipher
-5. 後端拿到最終的直連音訊 URL 後，呼叫 `PlayerService.playUrl()`
-6. `PlayerService` 啟動 `mpv --no-video` 播放該 URL，並透過 mpv IPC 監聽進度、暫停、EOF
-7. 如果直連 URL 播放失敗，才退回 `PlayerService.play(videoId)`，讓 mpv 自己處理 YouTube URL
+### 2. 主機與瀏覽器同步收聽（Spotify Jam / SharePlay 架構）
+- **三段輸出模式**：可在設定中即時切換 **實體音響（`host`）**、**僅網頁（`web`）**、**同步廣播（`both`）**，並支援透過環境變數 `WEB_STREAM_ENABLED` 決定是否開放此功能。
+- **零轉碼、零 CPU 額外負擔**：主機 `mpv` 全程走原生 ALSA / PulseAudio / CoreAudio（0% 轉碼 CPU、約 20ms 音量／暫停／拖曳響應）；瀏覽器透過 `/api/audio/track/:videoId` 零拷貝 HTTP `206 Partial Content` 直連串流原生 M4A 音軌。
+- **NTP 鎖相與 Safari 專屬優化**：透過 `/api/audio/clock` 預校準伺服器時鐘；Chrome / Firefox 採用 3 區段無變調彈性鎖相（`0.95×–1.05×`），iOS / macOS Safari 鎖定 `playbackRate = 1.0` 搭配播放後緩衝內微調鎖相，徹底消除斷音與亞秒級回音。
+- **網頁端雙音軌等功率 Crossfade**：桌面與 Android 瀏覽器內建 `active` / `standby` / `outgoing` 雙音軌預載與 `cos / sin` 等功率曲線淡入淡出，與主機 `mpv` 完美同步；iOS 完整支援鎖屏／動態島 `MediaSession` 曲目與進度控制。
 
-### 為什麼這樣設計
+### 3. 100× 效能最佳化、聲學平衡與無限電台 2.0
+- **0-AF 原生音量平衡（-14 LUFS）**：以零濾鏡原生混音增益搭配 SQLite 永久 LUFS 快取，完全淘汰高耗能的雙重即時 `loudnorm` / `dynaudnorm` 濾鏡（樹莓派 3B 省下超過 40× 音訊 CPU）。
+- **無限電台 2.0（過夜不中斷）**：200 首防重複記憶、歌手多樣性約束、6 小時壞軌自動黑名單、斷網指數退避自動恢復，以及 SQLite 持久化電台狀態（重啟後仍記得品味種子，但不自動出聲）。
+- **即時 BPM 與多來源同步歌詞**：本地背景 DSP 偵測每首歌曲 BPM 並永久快取；同步歌詞採多來源降級引擎（YouTube Music → LRCLIB → 網易雲音樂 LRC → 純文字詞頁）。
+- **全域歌手與專輯檢視**：搜尋、探索、熱播榜、待播清單與唱盤上的任一歌手與專輯皆可點擊檢視完整介紹與曲目。
+- **冷啟動首播防呆**：驗證磁碟快取 URL 可達性、失效立即重抽、延後冷啟動預載，杜絕剛部署好第一次點歌失敗。
 
-- `yt-dlp` 維護 client 與 JavaScript challenge 支援，Docker 內含 Deno/EJS；不用失效的固定 client。
-- mpv 直開 YouTube URL 會重新解析來源，可處理 direct URL 過期等情況，但不是獨立的上游備援。
-- `yt-dlp -g` 成功只代表取得 URL；播放成功必須有 mpv 的實際時間進度。IPC、載入錯誤或 30 秒內沒有進度都會回報失敗。
+### 4. 房間分享權限與 AI Agent 原生接入
+- **分級權限與口令入場**：支援 `ROOM_AUTH_ENABLED=true` 搭配團隊共享口令 `ROOM_PASSCODE`（共聽成員 DJ 權限）、一鍵複製與隨時撤銷重置的分享連結（DJ / 靜聽訪客）及 `ROOM_ADMIN_KEY`（房主完整管理）。
+- **Remote MCP（Streamable HTTP）**：內建 `POST /mcp`（JSON-RPC 2.0），支援 `initialize`、`tools/list`、`tools/call`，可直接接入 Claude / OpenBot / Muse AI 等支援 MCP 的 Agent。
+- **Tokenbar A2A Bridge**：支援透過 `tokenbar.me` 與其他 AI Agent 互聯，透過一次性入房口令自動配對信任，支援自然語言指令與 `/play`、`/queue`、`/now`、`/skip` 等斜線命令。
+- **CLI 與 `/llms.txt`**：內建 `scripts/sona-cli.ts` 命令列工具與機器可讀的 `GET /llms.txt` AI 接入指南。
 
-### 關鍵服務責任
-
-- [music.service.ts](src/services/music.service.ts)
-  負責搜尋、歌詞、mix、串流 URL 提取
-- [queue.service.ts](src/services/queue.service.ts)
-  負責 queue、mix、radio、播放策略與 fallback 決策
-- [player.service.ts](src/services/player.service.ts)
-  負責 mpv 行程、IPC 狀態同步、pause/resume/seek/stop
-- [ytdlp.ts](src/utils/ytdlp.ts)
-  負責 `yt-dlp` extractor args 與 cookies 設定
-
-### 與 anti-bot 有關的設定
-
-可以透過環境變數調整 `yt-dlp` 行為：
-
-```bash
-YTDLP_EXTRACTOR_ARGS="youtube:player_client=default"
-YTDLP_COOKIES_FILE="/app/secrets/youtube-cookies.txt"
-```
-
-- `YTDLP_EXTRACTOR_ARGS`
-  用來指定 YouTube extractor profile，預設為 `youtube:player_client=default`
-- `YTDLP_COOKIES_FILE`
-  當 YouTube 對目前 IP 要求人類驗證時，可掛入已登入帳號匯出的 cookies 檔
-
-### 升級 0.11.1 與播放驗證
-
-根因、修復與驗證紀錄：[播放故障報告](docs/reports/2026-09-10-playback-root-cause.md)。
-
-- Docker 固定 yt-dlp `2026.08.19`、Deno `2.9.6`；本機也需安裝 yt-dlp、Deno、mpv（macOS：`brew install yt-dlp deno mpv`）。
-- 舊容器的 `YTDLP_EXTRACTOR_ARGS=youtube:player_client=android_vr` 會自動遷移為 `default`；請仍更新 Compose／環境檔。其他明確自訂參數保持不變。
-- 查看 `/api/system/info` 的有效 extractor args、yt-dlp／Deno／mpv 狀態；`/api/health` 僅代表服務存活。
-- 網路 smoke test 會請求少量媒體並無聲解碼約 3 秒，不儲存媒體，也不代表實際喇叭已出聲。
-
-```bash
-# 原始碼環境（先 bun install）
-bun run check:playback dQw4w9WgXcQ D2HoBIh3zJ4 jNQXAC9IVRw
-
-# 容器：必須在生產相同出口 IP 測試
-docker compose exec -T youtube-music-bot \
-  bun run dist/check-playback.js dQw4w9WgXcQ D2HoBIh3zJ4 jNQXAC9IVRw
-```
-
-公開影片可能日後被下架，測試失敗時先區分影片不可用、HTTP 403、缺少 JS runtime 與 mpv 解碼錯誤。
-
-### Folia Now Playing bridge（選配）
-
-可將本服務作為 [Folia](https://github.com/chthollyphile/folia-major) 的外部播放源：啟用後會在獨立 port 提供 Widdit now-playing-service 相容的 WebSocket（`/api/ws/lyric`，推送 `Track` / `Lyric` / `PlayerPauseState` / `PlayerProgress` / `PlayerProgressReplay` 事件）與進度查詢端點（`GET /api/query/progress`），Folia 的 Stage 模式即可同步顯示目前播放的曲目、封面與 LRC 歌詞。
-
-```bash
-FOLIA_BRIDGE=true   # 啟用 bridge（預設關閉）
-FOLIA_PORT=9863     # Folia 端 hardcode 9863，通常不需更改
-FOLIA_HOST=127.0.0.1 # 協定無認證，預設只綁 loopback；跨機需明確設定
-```
-
-實作位於 [folia-bridge.ts](src/websocket/folia-bridge.ts)，與既有 `/ws` 頻道完全獨立。
+---
 
 ## 系統架構
 
 ```
-┌─────────────────┐                    ┌─────────────────┐
-│   手機/電腦      │    WebSocket       │   後端 Server   │
-│   瀏覽器        │ ◄────────────────► │   (Bun/Hono)    │
-├─────────────────┤                    ├─────────────────┤
-│ - 搜尋歌曲       │                    │ - 管理播放清單   │
-│ - 點歌          │                    │ - youtubei.js   │
-│ - 看播放清單     │                    │ - mpv 播放      │
-│ - 播放控制       │                    │                 │
-│ - 顯示歌詞       │                    │                 │
-└─────────────────┘                    └────────┬────────┘
-                                                │
-                                                │ mpv (--no-video)
-                                                ▼
-                                       ┌─────────────────┐
-                                       │   音箱 / 喇叭    │
-                                       └─────────────────┘
+┌──────────────────────────────┐        WebSocket (/ws) + NTP Clock        ┌──────────────────────────────────┐
+│  iPhone / Mac / Desktop 瀏覽器 │ ◄───────────────────────────────────────► │      SONA Backend (Bun + Hono)   │
+│  React 19 · Zustand · PWA    │                                           │  - Queue / Radio 2.0 / Preload   │
+│  - Dual-Deck 206 M4A Sync    │ ◄──── HTTP 206 Range Zero-Copy M4A ────── │  - Unified SQLite (sync + cache) │
+│  - Equal-Power Crossfade     │                                           │  - yt-dlp (Opus + M4A single run)│
+│  - Native iOS MediaSession   │                                           │  - Multi-source Lyrics + DSP BPM │
+└──────────────────────────────┘                                           │  - Remote MCP + Tokenbar Bridge  │
+                                                                           └────────────────┬─────────────────┘
+┌──────────────────────────────┐     POST /mcp  |  Tokenbar A2A                             │ Native mpv IPC
+│  AI Agents (Muse / OpenBot)  │ ──────────────────────────────────────────►                │ (0-AF LUFS + Warm Deck)
+└──────────────────────────────┘                                                            ▼
+                                                                           ┌──────────────────────────────────┐
+                                                                           │     主機實體音響 (ALSA/CoreAudio) │
+                                                                           └──────────────────────────────────┘
 ```
 
-## 技術棧
+---
 
-### 後端
-- **Runtime**: Bun
-- **Backend**: Hono (Web 框架)
-- **播放器**: mpv (音訊播放)
-- **YouTube API**: youtubei.js
-- **歌詞**: LRCLIB API
-- **即時通訊**: WebSocket
+## 快速部署（Docker Compose + GHCR）
 
-### 前端
-- **React 19** - UI 框架
-- **TypeScript** - 類型安全
-- **Vite** - 構建工具
-- **Tailwind CSS v4** - 樣式框架
-- **Zustand** - 狀態管理
-- **COSS UI** - 設計系統
+官方映像統一發布於 **GitHub Container Registry**（支援 `linux/amd64` 與 `linux/arm64` 原生建置，免登入即可拉取）：
 
-## 安裝需求
-
-### 1. 安裝 Bun
-
-```bash
-# macOS/Linux
-curl -fsSL https://bun.sh/install | bash
-
-# Windows
-powershell -c "irm bun.sh/install.ps1 | iex"
 ```
-
-### 2. 安裝 mpv 播放器
-
-```bash
-# macOS
-brew install mpv
-
-# Ubuntu/Debian
-sudo apt install mpv
-
-# Windows
-# 從 https://mpv.io 下載並安裝
-```
-
-### 3. 安裝專案依賴
-
-```bash
-# 後端依賴
-bun install
-
-# 前端依賴
-cd frontend && npm install && cd ..
-```
-
-## 使用方式
-
-### 開發模式
-
-**方式一：分別啟動（推薦）**
-
-```bash
-# 終端 1：啟動後端
-bun run dev
-
-# 終端 2：啟動前端
-npm run dev:frontend
-```
-
-前端會在 http://localhost:5174 啟動，並自動代理 API 到後端 http://localhost:3000。
-
-**方式二：僅啟動後端（使用舊版 HTML5 前端）**
-
-```bash
-bun run dev
-# 訪問 http://localhost:3000 使用基礎 HTML5 版本
-```
-
-### 生產模式
-
-```bash
-# 1. 構建前端和後端
-npm run build:all
-
-# 2. 啟動生產服務器
-npm run start
-```
-
-生產模式下訪問 http://localhost:3000 即可使用完整功能的 React 前端。
-
-## 一鍵部署（Bot + Folia 歌詞頁）
-
-`docker compose up -d` 一次啟動兩個服務：點歌機本體（含 Folia bridge）與網頁版 [Folia](https://github.com/chthollyphile/folia-major) 歌詞視覺化。其他人只要用瀏覽器開啟主機的 8080 port，就能遠端檢視同步歌詞，**不需要在自己的電腦安裝任何東西**。
-
-### 快速開始
-
-```bash
-# Linux（含樹莓派）：
-docker compose up -d
-
-# macOS（Docker Desktop）：先啟動主機端 PulseAudio（見下方「macOS 音訊設定」），再：
-docker compose -f docker-compose.yml -f docker-compose.macos.yml up -d
-```
-
-### 服務入口
-
-| 服務 | URL | 說明 |
-|---|---|---|
-| 點歌機 WebUI | `http://<host>:3000` | 搜尋、點歌、佇列管理 |
-| Folia 歌詞頁 | `http://<host>:8080` | 瀏覽器直接開啟，免安裝，自動連上歌詞串流 |
-| Folia bridge 直連 | `ws://<host>:9863/api/ws/lyric` | 給區網內 Folia Electron 版等原生客戶端直連 |
-
-歌詞頁的運作方式：`folia-web` 容器以 nginx 服務打過補丁的 Folia web 版（WS 連線網址改為依頁面來源推導），並將 `/api/ws/lyric` 與 `/api/query/progress` 反向代理到 bot 容器的 9863 port，因此任何能開啟 8080 的裝置都能即時看到曲目、封面與逐行歌詞。
-
-### 安全注意
-
-- **8080 與 9863 均無認證**：任何能連到主機的人都能看到正在播放的曲目與歌詞。請只在信任的區網使用，勿直接暴露公網；需要對外時建議加防火牆規則或在前面架帶 Basic Auth 的反向代理。
-- WebUI 內的 Folia 開關（`POST /api/folia/disable`）關閉後，8080 歌詞頁會斷線並每 2 秒重試，重新啟用（`POST /api/folia/enable`）或重啟容器即自動恢復。compose 已預設 `FOLIA_BRIDGE=true`，容器重啟後 bridge 一定會回到開啟狀態。
-
-### macOS 音訊設定
-
-Docker Desktop 的 Linux VM 沒有 `/dev/snd`，改用 PulseAudio over TCP 把聲音送回 macOS 主機（`docker-compose.macos.yml` 已設好 `PULSE_SERVER`，並需要 Docker Compose ≥ v2.24 支援 `!reset`）：
-
-```bash
-brew install pulseaudio
-pulseaudio --daemon --exit-idle-time=-1 \
-  --load="module-native-protocol-tcp auth-ip-acl=127.0.0.1;172.16.0.0/12;192.168.65.0/24"
-```
-
-### Folia 映像與更新
-
-- 預設拉取 CI 預建的多架構映像 `ghcr.io/bs10081/folia-web:latest`（amd64/arm64）。
-- 想從原始碼現場建置（不依賴 Docker Hub）：`docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`。
-- Folia 版本固定於 [deploy/folia/FOLIA_COMMIT](deploy/folia/FOLIA_COMMIT)。升級流程：更新該檔的 commit SHA 與 [deploy/folia/Dockerfile](deploy/folia/Dockerfile) 的 `ARG FOLIA_COMMIT` 預設值 → 若補丁套不上則重新產生 [deploy/folia/patches/](deploy/folia/patches/) → push 觸發 `folia-image.yml` CI 重建。
-- Folia 原始專案為 [chthollyphile/folia-major](https://github.com/chthollyphile/folia-major)（AGPL-3.0）。本 repo 對其的修改以補丁形式公開於 `deploy/folia/patches/`（端點改為同源推導、Now Playing 預設開啟），映像內保留原始 LICENSE。
-
-## Docker 部署（樹莓派）
-
-本專案支援透過 Docker 部署到樹莓派，提供簡單的容器化部署方案。
-
-### 已提供的 Docker Hub 映像
-
-目前已經有預先建好的映像可直接使用：
-
-```bash
 ghcr.io/bs10081/youtube-music-bot:latest
 ```
 
-如果你只是想快速啟動，不需要自己先安裝 Bun、Node.js 或 buildx，直接 pull 這個 image 就可以。
-
-### 前置需求
-
-- 樹莓派（推薦 64 位元系統，如 Raspberry Pi OS 64-bit）
-- Docker 和 Docker Compose 已安裝
-- 音頻設備正常運作
-
-### 新手快速開始
-
-#### 方式 0：直接用 `docker run`
-
-這是最快的方式，適合先確認服務有沒有正常跑起來。
-
-```bash
-docker run -d \
-  --name youtube-music-bot \
-  --restart unless-stopped \
-  -p 3000:3000 \
-  --device /dev/snd:/dev/snd \
-  -e NODE_ENV=production \
-  -e LOG_LEVEL=INFO \
-  ghcr.io/bs10081/youtube-music-bot:latest
-```
-
-啟動後直接開瀏覽器看：
-
-```bash
-http://<你的主機IP>:3000
-```
-
-查看日誌：
-
-```bash
-docker logs -f youtube-music-bot
-```
-
-停止與刪除：
-
-```bash
-docker stop youtube-music-bot
-docker rm youtube-music-bot
-```
-
-#### 方式 0-2：直接用 `docker compose`
-
-如果你比較習慣用 compose，先建立一份 `docker-compose.yml`：
+### 1. 使用 `docker-compose.yml`（推薦，含樹莓派 3B / 4 / 5）
 
 ```yaml
 services:
@@ -312,640 +79,183 @@ services:
     image: ghcr.io/bs10081/youtube-music-bot:latest
     container_name: youtube-music-bot
     restart: unless-stopped
+    pull_policy: always
     ports:
-      - "3000:3000"
+      - "3000:3000" # WebUI + 內建 /stage + /mcp + /llms.txt
     devices:
       - /dev/snd:/dev/snd
+    group_add:
+      - audio
     environment:
       - NODE_ENV=production
       - LOG_LEVEL=INFO
       - SYNC_STATE_DB_PATH=/data/sync-state.sqlite
+      - APP_CACHE_DB_PATH=/data/app-cache.sqlite
       - YTDLP_EXTRACTOR_ARGS=youtube:player_client=default
+      - YTDLP_JS_RUNTIMES=bun
+      # 網頁同步收聽（選配）
+      - WEB_STREAM_ENABLED=true
+      - AUDIO_OUTPUT_MODE_DEFAULT=both # host | web | both
+      # 公網 / 實驗室分享認證（選配）
+      - ROOM_AUTH_ENABLED=true
+      - ROOM_PASSCODE=your-lab-passcode
+      - ROOM_ADMIN_KEY=your-secret-admin-key
     volumes:
       - sync-state:/data
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
+
+  watchtower:
+    image: nickfedor/watchtower:latest
+    container_name: watchtower
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: --interval 300 --cleanup --label-enable
 
 volumes:
   sync-state:
 ```
 
-啟動：
+啟動與更新：
 
 ```bash
 docker compose up -d
+# 手動立即更新（因 Dockerfile 層級最佳化，增量拉取通常僅 ~500-800 KB）
+docker compose pull youtube-music-bot && docker compose up -d youtube-music-bot
 ```
 
-更新到最新版本：
+### 2. macOS 音訊直通（Docker Desktop）
+
+若在 macOS 使用 Docker Desktop，可透過 PulseAudio TCP 轉送音訊回本機：
 
 ```bash
-docker compose pull
-docker compose up -d
+brew install pulseaudio
+pulseaudio --daemon --exit-idle-time=-1 \
+  --load="module-native-protocol-tcp auth-ip-acl=127.0.0.1;172.16.0.0/12;192.168.65.0/24"
+docker compose -f docker-compose.yml -f docker-compose.macos.yml up -d
 ```
 
-`/data/sync-state.sqlite` 會保存同步 session 與裝置撤銷狀態，因此只要不要刪掉 volume，容器重啟或重新建立後都不需要重新配對。
+---
 
-如果之後遇到 YouTube anti-bot 變嚴，可以再加 cookies 掛載：
+## 本機開發與驗證
 
-```yaml
-services:
-  youtube-music-bot:
-    image: ghcr.io/bs10081/youtube-music-bot:latest
-    volumes:
-      - ./secrets:/app/secrets:ro
-    environment:
-      - YTDLP_EXTRACTOR_ARGS=youtube:player_client=default
-      - YTDLP_COOKIES_FILE=/app/secrets/youtube-cookies.txt
-```
+### 環境需求
+- [Bun](https://bun.sh/)（同時作為後端 Runtime 與 `yt-dlp` JS Challenge Runtime，已免安裝 Deno）
+- `mpv` 與 `yt-dlp`（macOS：`brew install mpv yt-dlp`；Linux：`apt install mpv` + 最新版 `yt-dlp`）
+- Node.js 22+（前端建置與 Vitest 測試）
 
-### 部署方式
-
-#### 方式一：在樹莓派上直接構建
+### 啟動開發伺服器
 
 ```bash
-# 1. 複製專案到樹莓派
-git clone <your-repo-url> youtube-music-bot
-cd youtube-music-bot
+# 安裝依賴
+bun install && (cd frontend && npm install)
 
-# 2. 構建並啟動服務
-docker compose up -d
+# 終端 1：後端（http://127.0.0.1:3000）
+bun run dev
 
-# 3. 查看日誌
-docker compose logs -f
+# 終端 2：前端（http://127.0.0.1:5174，自動代理 API 與 WebSocket）
+npm run dev:frontend
 ```
 
-#### 方式二：跨架構構建（在 Mac/PC 上）
-
-這個方式適合在 Mac 或 PC 上構建 ARM64 映像，然後傳輸到樹莓派。
-
-**步驟 1：在 Mac/PC 上構建 ARM64 映像**
-
-```bash
-# 設置 buildx 構建器（首次需要）
-docker buildx create --name arm-builder --use
-
-# 構建 ARM64 映像並保存為 tar
-docker buildx build --platform linux/arm64 \
-  -t youtube-music-bot:latest \
-  --output type=docker,dest=youtube-music-bot-arm64.tar .
-```
-
-**步驟 2：傳輸映像到樹莓派**
-
-```bash
-# 使用 scp 傳輸（替換 <樹莓派IP>）
-scp youtube-music-bot-arm64.tar pi@<樹莓派IP>:~/
-
-# 或使用 rsync（支援斷點續傳）
-rsync -avP youtube-music-bot-arm64.tar pi@<樹莓派IP>:~/
-
-# 同時傳輸 docker-compose.yml
-scp docker-compose.yml pi@<樹莓派IP>:~/youtube-music-bot/
-```
-
-**步驟 3：在樹莓派上載入並啟動**
-
-```bash
-# SSH 進入樹莓派
-ssh pi@<樹莓派IP>
-
-# 載入 Docker 映像
-docker load -i youtube-music-bot-arm64.tar
-
-# 啟動服務
-cd ~/youtube-music-bot
-docker compose up -d
-
-# 查看日誌
-docker compose logs -f
-```
-
-#### 方式三：正式環境建議流程（GitHub + Docker Hub + 樹莓派）
-
-這是目前實際使用的部署方式，適合日常更新生產環境。
-
-如果你是第一次從舊版升級到 `0.2.0` 之後的版本，舊瀏覽器本地資料裡還沒有 `deviceToken`，現有同步裝置可能需要重新配對一次；完成一次後，後續容器重啟就不應再要求重新配對。
-
-**步驟 1：本地驗證**
+### 測試與建置
 
 ```bash
 bun run typecheck
 bun test src/__tests__
-npm run build:frontend
-npm run build
+bun run build
+(cd frontend && npm test && npm run build)
 ```
-
-**步驟 2：提交並推送**
-
-```bash
-git add -A
-git commit -m "fix: your-change-summary"
-git push origin main
-```
-
-**步驟 3：建置 ARM64 映像並推送到 Docker Hub**
-
-如果你本機已經有設定好 `buildx` builder，可以直接用下面這段：
-
-```bash
-GIT_SHA=$(git rev-parse --short HEAD)
-
-docker buildx build \
-  --builder multiplatform-builder \
-  --platform linux/arm64 \
-  -t bs10081/youtube-music-bot:$GIT_SHA \
-  -t ghcr.io/bs10081/youtube-music-bot:latest \
-  --push .
-```
-
-如果你還沒有 builder，先建立一次：
-
-```bash
-docker buildx create --name multiplatform-builder --use
-docker buildx inspect --bootstrap
-```
-
-**步驟 4：在樹莓派更新 compose 使用的 image tag**
-
-假設 SSH alias 是 `moli-music`，而部署目錄是 `~/Host`：
-
-```bash
-GIT_SHA=$(git rev-parse --short HEAD)
-
-ssh moli-music '
-  cp ~/Host/docker-compose.yml ~/Host/docker-compose.yml.bak-$(date +%Y%m%d-%H%M%S) &&
-  sed -i "s|image: bs10081/youtube-music-bot:.*|image: bs10081/youtube-music-bot:'"$GIT_SHA"'|" ~/Host/docker-compose.yml &&
-  cd ~/Host &&
-  docker compose pull &&
-  docker compose up -d &&
-  docker compose ps
-'
-```
-
-**步驟 5：檢查部署後日誌**
-
-```bash
-ssh moli-music '
-  cd ~/Host &&
-  docker compose logs --tail=120 youtube-music-bot
-'
-```
-
-如果要直接驗證點歌 API：
-
-```bash
-ssh moli-music 'python3 - <<'"'"'PY'"'"'
-import json
-import urllib.request
-
-payload = {
-    "track": {
-        "videoId": "D2HoBIh3zJ4",
-        "title": "抽纸",
-        "artist": "衛蘭",
-        "duration": 229,
-        "thumbnail": "https://img.youtube.com/vi/D2HoBIh3zJ4/mqdefault.jpg",
-    }
-}
-
-req = urllib.request.Request(
-    "http://localhost:3000/api/queue",
-    data=json.dumps(payload).encode(),
-    headers={"Content-Type": "application/json"},
-    method="POST",
-)
-
-with urllib.request.urlopen(req, timeout=15) as response:
-    print(response.read().decode())
-PY'
-```
-
-### 驗證部署
-
-1. 訪問 `http://<樹莓派IP>:3000`
-2. 搜尋並加入歌曲到播放清單
-3. 確認音頻從樹莓派連接的音箱輸出
-
-### Docker 管理指令
-
-```bash
-# 啟動服務
-docker compose up -d
-
-# 停止服務
-docker compose down
-
-# 重新啟動服務
-docker compose restart
-
-# 查看日誌
-docker compose logs -f
-
-# 更新映像並重啟
-docker compose pull
-docker compose up -d
-```
-
-### 音頻配置說明
-
-**ALSA（預設）**：
-Docker Compose 配置已掛載 `/dev/snd`，支援直接使用 ALSA 音頻設備。
-
-**PulseAudio（進階）**：
-如果樹莓派使用 PulseAudio，請編輯 `docker-compose.yml`，取消註解 PulseAudio 相關配置：
-
-```yaml
-volumes:
-  - /run/user/1000/pulse:/run/user/1000/pulse
-environment:
-  - PULSE_SERVER=unix:/run/user/1000/pulse/native
-```
-
-### 疑難排解
-
-**音頻無輸出？**
-1. 確認音頻設備已正確掛載：`ls -l /dev/snd`
-2. 檢查容器是否有音頻設備訪問權限
-3. 測試 mpv 是否正常：`docker exec youtube-music-bot mpv --version`
-
-**無法連接服務？**
-1. 確認服務正在運行：`docker compose ps`
-2. 檢查防火牆設定：`sudo ufw status`
-3. 查看詳細日誌：`docker compose logs -f`
-
-## 常見錯誤與 Debug 方式
-
-### 1. `Sign in to confirm you’re not a bot`
-
-這通常表示：
-
-- 目前出口 IP 被 YouTube 風控
-- `mpv` 內建的 YouTube 抽流路徑被擋
-- 需要 cookies 或不同 extractor profile
-
-**先做這個檢查：**
-
-```bash
-docker compose exec -T youtube-music-bot \
-  yt-dlp --no-warnings --no-playlist -g -f bestaudio/best \
-  --extractor-args "youtube:player_client=default" \
-  "https://www.youtube.com/watch?v=D2HoBIh3zJ4"
-```
-
-拿到 `googlevideo.com` URL **不代表可播放**，舊 client 可能產生 HTTP 403 的 URL。請接著執行 `bun run dist/check-playback.js <VIDEO_ID>`（容器內），確認媒體 HTTP Range 與 mpv 解碼皆通過；不要把 signed URL 貼進公開日誌。
-
-如果這裡也失敗：
-
-- 嘗試掛 `YTDLP_COOKIES_FILE`
-- 嘗試更新 `yt-dlp`
-- 嘗試更換 `YTDLP_EXTRACTOR_ARGS`
-- 檢查目前網路 IP 是否被更嚴格限制
-
-### 2. `No suitable audio stream found`
-
-這通常是 `youtubei.js` 這條路拿不到可用 audio format。
-
-這是 0.11.0 以前的 direct decipher 訊息。0.11.1 起抽流直接使用 yt-dlp；若仍看到此訊息，先確認容器的 app version 與 image digest。新版本正常流程會出現 `Extracting stream URL via yt-dlp`、`Stream URL obtained via yt-dlp CLI`，最後收到實際播放進度才會出現 `Playback started successfully via direct stream URL`。
-
-### 3. `mpv exited with code 2`
-
-這通常表示：
-
-- `mpv` 收到的來源 URL 無法播放
-- `mpv` 直開 YouTube URL 時被 bot 驗證擋下
-- URL 過期或格式不支援
-
-**建議檢查順序：**
-
-1. 看前面是 `playUrl()` 還是 `play(videoId)`
-2. 如果是 `play(videoId)`，表示已經走到最後 fallback，通常代表前面的直連 URL 路徑也失敗了
-3. 如果是 `playUrl()`，把同一條 URL 拿去容器內直接測：
-
-```bash
-docker compose exec -T youtube-music-bot \
-  mpv --no-video "<DIRECT_STREAM_URL>"
-```
-
-### 4. `IPC connected successfully` 但之後沒有聲音
-
-這表示：
-
-- mpv 行程已經起來
-- IPC 已建立
-- 但不代表音訊一定真的成功播放到尾
-
-要繼續看後面的 log 是否出現：
-
-- `Property change {"name":"duration"...}`
-- `Property change {"name":"pause","data":false}`
-- `mpv process exited {"code":2...}`
-
-如果很快就 exit，通常還是來源 URL、音訊設備或 bot 驗證問題。
-
-### 5. `yt-dlp executable not found`
-
-表示容器或主機內沒有 `yt-dlp`。
-
-檢查：
-
-```bash
-docker compose exec -T youtube-music-bot which yt-dlp
-docker compose exec -T youtube-music-bot yt-dlp --version
-```
-
-本專案的 [Dockerfile](Dockerfile) 已經在 runtime image 中安裝 `yt-dlp`。
-
-### 6. JSON Parse error: `Expected '}'`
-
-這通常不是後端播放 bug，而是手動測 API 時 shell quoting 壞掉。
-
-如果要在 SSH 內測 API，建議直接用 Python 送 JSON，而不是在 shell 內手刻巢狀引號。
-
-### Debug 建議順序
-
-當「歌曲不會播放」時，建議按這個順序排查：
-
-1. 看服務是否正常啟動
-
-```bash
-docker compose ps
-docker compose logs --tail=120 youtube-music-bot
-```
-
-2. 看 `yt-dlp` 是否能拿到直連 URL
-
-```bash
-docker compose exec -T youtube-music-bot \
-  yt-dlp --no-warnings --no-playlist -g -f bestaudio/best \
-  --extractor-args "youtube:player_client=default" \
-  "https://www.youtube.com/watch?v=<VIDEO_ID>"
-```
-
-3. 看 `mpv` 是否能播放直連 URL
-
-```bash
-docker compose exec -T youtube-music-bot mpv --no-video "<DIRECT_STREAM_URL>"
-```
-
-4. 看後端實際走的是哪條路
-
-你要在 log 中找到這幾個關鍵訊號：
-
-- `Fetching direct stream URL for playback`
-- `Extracting stream URL via yt-dlp`
-- `Stream URL obtained via yt-dlp CLI`
-- `Playback started successfully via direct stream URL`
-
-5. 如果還是不穩，再加入 cookies
-
-```yaml
-environment:
-  - YTDLP_EXTRACTOR_ARGS=youtube:player_client=default
-  - YTDLP_COOKIES_FILE=/app/secrets/youtube-cookies.txt
-volumes:
-  - ./secrets:/app/secrets:ro
-```
-
-## GitHub Actions 自動建置 Docker Image
-
-專案已提供 GitHub Actions workflow 來自動建置 Docker image：
-
-- `push` 到 `main`（以及 `codex/dev`）時：自動觸發。
-- Docker workflow 先呼叫 `ci.yml`；後端型別檢查／測試、前端建置、Dockerfile lint 全部成功，才開始映像建置與發布。
-- 映像平台：`linux/amd64`（`ubuntu-latest`）與 `linux/arm64`（`ubuntu-24.04-arm` 原生建置，無 QEMU 模擬），合併 Manifest 推送至 GitHub Container Registry（`ghcr.io/bs10081/youtube-music-bot`）。
-- `pull_request` 指向上述分支時：驗證 CI 與雙架構建置，不推送至 GHCR。
-- `workflow_dispatch` 可手動觸發；非 main 分支只產生 SHA 標籤，不更新 latest。
-- 真實 YouTube probe 必須另外在目標網路執行，**不把網路／anti-bot 不確定性放入每次 CI 或健康檢查**。
-
-Workflow 檔案位置：
-
-- [.github/workflows/docker-image.yml](.github/workflows/docker-image.yml)
-- [.github/workflows/folia-image.yml](.github/workflows/folia-image.yml)
-
-### 驗證方式（免額外 Secrets）
-
-Workflow 直接使用 GitHub Actions 內建的 `GITHUB_TOKEN`（搭配 `packages: write` 權限）推送至 `ghcr.io`，無需設定 Docker Hub 帳密或 Token。首次建立套件時確保 GHCR Package 可見性為 Public，即可供 Watchtower 免登入自動拉取。
-
-### 自動產生的 tag 規則
-
-在 `main` 分支 push 時，workflow 會推這些標籤：
-
-- `latest`
-- `main`
-- `sha-<commit>`
-- `<package.json.version>`（例如 `0.11.1`）
-
-版本取自 root `package.json`。目前 Compose 使用 latest 且 Watchtower 每 300 秒檢查，可能自動更新；需要人工控制發布時，改為特定 image digest，並停用該服務的 Watchtower label。Git pull 只更新原始碼，不會更新正在執行的容器設定。
-
-### 存取 WebUI
-
-1. 開啟瀏覽器訪問 `http://localhost:3000`
-2. 使用搜尋功能找到想聽的歌曲
-3. 點擊搜尋結果加入播放清單
-4. 系統會自動開始播放，音訊從連接的音箱輸出
-5. 可以使用多台裝置同時控制播放
-
-## API 文件
-
-### REST API
-
-#### `GET /api/search?q={query}`
-搜尋歌曲。
-
-**回應範例**:
-```json
-{
-  "success": true,
-  "data": [
-    {
-      "videoId": "dQw4w9WgXcQ",
-      "title": "Never Gonna Give You Up",
-      "artist": "Rick Astley",
-      "duration": 212,
-      "thumbnail": "https://..."
-    }
-  ]
-}
-```
-
-#### `POST /api/queue`
-加入歌曲到播放清單。
-
-**請求範例**:
-```json
-{
-  "track": {
-    "videoId": "dQw4w9WgXcQ",
-    "title": "Never Gonna Give You Up",
-    "artist": "Rick Astley",
-    "duration": 212,
-    "thumbnail": "https://..."
-  }
-}
-```
-
-#### `GET /api/queue`
-取得播放清單。
-
-#### `DELETE /api/queue/{index}`
-從播放清單移除歌曲。
-
-#### `GET /api/state`
-取得目前播放狀態。
-
-#### `GET /api/system/info`
-取得系統版本資訊，會回傳：
-
-```json
-{
-  "success": true,
-  "data": {
-    "appVersion": "0.7.10",
-    "gitSha": "abc1234",
-    "buildVersion": "0.7.10+abc1234",
-    "environment": "production"
-  }
-}
-```
-
-#### `GET /api/lyrics`
-取得目前歌曲的歌詞。
-
-### WebSocket API
-
-**連接**: `ws://localhost:3000/ws`
-
-#### 伺服器 → 客戶端
-
-```javascript
-// 播放狀態更新
-{
-  "type": "playback_state",
-  "state": {
-    "isPlaying": true,
-    "currentTrack": { ... },
-    "position": 45.2,
-    "duration": 212,
-    "volume": 70,
-    "queue": [ ... ]
-  }
-}
-
-// 播放清單更新
-{
-  "type": "queue_updated",
-  "queue": [ ... ]
-}
-
-// 歌詞
-{
-  "type": "lyrics",
-  "lyrics": [
-    { "time": 0, "text": "..." },
-    ...
-  ]
-}
-```
-
-#### 客戶端 → 伺服器
-
-```javascript
-// 播放/暫停
-{ "type": "play" }
-{ "type": "pause" }
-
-// 下一首
-{ "type": "skip" }
-
-// 音量
-{ "type": "volume", "value": 80 }
-```
-
-## 檔案結構
-
-```
-youtube-music-bot/
-├── package.json
-├── tsconfig.json
-├── README.md
-├── src/                      # 後端程式碼
-│   ├── index.ts              # 入口點
-│   ├── server.ts             # Hono server + WebSocket
-│   ├── routes/
-│   │   └── api.ts            # REST API 路由
-│   ├── services/
-│   │   ├── music.service.ts  # YouTube Music 服務
-│   │   ├── player.service.ts # mpv 播放器控制
-│   │   └── queue.service.ts  # 播放清單佇列
-│   ├── websocket/
-│   │   └── handler.ts        # WebSocket 事件處理
-│   └── types/
-│       └── index.ts          # 類型定義
-├── frontend/                 # React 前端
-│   ├── src/
-│   │   ├── components/       # React 組件
-│   │   ├── hooks/            # 自定義 Hooks
-│   │   ├── stores/           # Zustand 狀態管理
-│   │   ├── services/         # API 服務層
-│   │   └── types/            # 前端類型定義
-│   └── dist/                 # 構建產物（生產模式）
-└── public/                   # 舊版 HTML5 前端（保留）
-    ├── index.html
-    ├── style.css
-    └── app.js
-```
-
-## 常見問題
-
-### mpv 找不到？
-
-確保 mpv 已安裝並在 PATH 中：
-
-```bash
-which mpv
-mpv --version
-```
-
-如果 mpv 在自訂路徑，可設定環境變數：
-
-```bash
-export MPV_PATH=/path/to/mpv
-```
-
-### 無法播放歌曲？
-
-1. 檢查網路連線
-2. 確認 mpv 正常運作：`mpv https://www.youtube.com/watch?v=dQw4w9WgXcQ`
-3. 查看伺服器日誌是否有錯誤訊息
-
-### WebSocket 連接失敗？
-
-1. 確認伺服器正在運行
-2. 檢查防火牆設定
-3. 如果使用代理，確保 WebSocket 連接未被阻擋
-
-## 授權
-
-MIT License
-
-## 已知問題 / TODO
-
-### YouTube.js 直接串流 URL 無法獲取 (2026-03)
-
-**問題描述**：
-YouTube API 返回的 `streaming_data` 中，`url`、`signature_cipher`、`cipher` 屬性皆為 `undefined`，導致無法直接獲取串流 URL。
-
-**影響**：
-- 目前多數情況會自動 fallback 到 `yt-dlp -g` 再交給 `mpv` 播放
-- 理想情況下直接使用 youtubei.js 提取的 URL 可減少延遲至約 0.5 秒
-
-**相關 Issue**：
-- [LuanRT/YouTube.js#1123](https://github.com/LuanRT/YouTube.js/issues/1123) - "Video unavailable for SABR, leading to no valid URL to decipher"
-
-**狀態**：等待 YouTube.js 更新修復
-
-**Workaround**：目前系統會自動 fallback 到 `yt-dlp -g` 取得直連音訊 URL；若還是失敗，最後才退回 mpv 直開 YouTube URL。
 
 ---
 
-## 作者
+## AI Agent 接入方式
 
-基於 [youtube-music-cli](https://github.com/involvex/youtube-music-cli) 專案開發
+| 方式 | 入口 / 指令 | 適用對象 |
+|---|---|---|
+| **Remote MCP** | `POST http://<host>:3000/mcp`（支援 `Bearer` 或 `?key=`） | Claude、Cursor、OpenBot、Muse AI 等 MCP 客戶端 |
+| **Tokenbar A2A** | 設定 `TOKENBAR_ENABLED=true`，於設定頁複製地址與入房口令 | 透過 `tokenbar.me` 跨代理互聯的 AI Agent |
+| **CLI 工具** | `SONA_URL=http://<host>:3000 bun run cli -- play "歌名"` | 終端機自動化、Shell 腳本與本機 Agent |
+| **AI 說明檔** | `GET http://<host>:3000/llms.txt` | 讓任何 LLM / Agent 自動讀懂所有點歌工具與端點 |
+
+---
+
+## 環境變數總覽
+
+| 類別 | 變數 | 說明 |
+|---|---|---|
+| **基礎服務** | `PORT` / `HOST` / `LOG_LEVEL` | 服務埠號（預設 `3000`）、綁定位址、日誌等級 |
+| **資料持久化** | `SYNC_STATE_DB_PATH` / `APP_CACHE_DB_PATH` / `DISCOVER_STATS_DB_PATH` | SQLite 資料庫路徑（曲庫同步、LUFS/BPM/歌詞/電台狀態、熱播統計） |
+| **網頁同步串流** | `WEB_STREAM_ENABLED` / `AUDIO_OUTPUT_MODE_DEFAULT` | 是否開啟網頁收聽開關（`true`/`false`）、預設模式（`host`/`web`/`both`） |
+| **房間權限分享** | `ROOM_AUTH_ENABLED` / `ROOM_PASSCODE` / `ROOM_ADMIN_KEY` | 啟用入場驗證、共享口令（DJ 權限）、房主管理金鑰 |
+| **AI 接入** | `AGENT_API_TOKEN` / `AGENT_JOIN_CODE` | MCP / Agent API 金鑰與 Tokenbar 配對口令 |
+| **Tokenbar A2A** | `TOKENBAR_ENABLED` / `TOKENBAR_BASE_URL` / `TOKENBAR_NAME` / `TOKENBAR_REQUIRE_JOIN_CODE` | 啟用 Tokenbar 橋接與自動配對設定 |
+| **YouTube 抽流** | `YTDLP_EXTRACTOR_ARGS` / `YTDLP_JS_RUNTIMES` / `YTDLP_COOKIES_FILE` / `YTDLP_TIMEOUT_MS` | 預設 `youtube:player_client=default` 與 `bun`；遇風控可掛載唯讀 cookies |
+| **選配橋接** | `FOLIA_BRIDGE` / `FOLIA_PORT` / `FOLIA_HOST` | 選配啟用外部 Folia 桌面版 WebSocket 橋接（預設 `false`） |
+
+---
+
+## 疑難排解與播放檢測
+
+### 1. 執行實際串流煙霧測試
+
+```bash
+# 本機原始碼環境
+bun run check:playback dQw4w9WgXcQ D2HoBIh3zJ4
+
+# 容器內（使用與正式環境相同出口 IP）
+docker compose exec -T youtube-music-bot \
+  bun run dist/check-playback.js dQw4w9WgXcQ D2HoBIh3zJ4
+```
+
+### 2. YouTube 要求登入或風控驗證
+將匯出的 `youtube-cookies.txt` 以唯讀方式掛載到容器（勿打包進 Image）：
+
+```yaml
+volumes:
+  - ./secrets:/app/secrets:ro
+environment:
+  - YTDLP_COOKIES_FILE=/app/secrets/youtube-cookies.txt
+```
+
+### 3. 檢查服務狀態與環境資訊
+- `GET /api/health`：檢查服務存活、目前版本與 Git SHA。
+- `GET /api/system/info`：檢視有效 `yt-dlp` 參數、本機依賴與輸出模式狀態。
+
+---
+
+## CI / CD 與發佈流程
+
+- 推送至 `main` 後，[.github/workflows/docker-image.yml](.github/workflows/docker-image.yml) 會先執行後端型別檢查／測試、前端測試與建置、Dockerfile Lint，全部通過後平行啟動 **原生 `amd64` 與 `arm64`（`ubuntu-24.04-arm`，無 QEMU）** 建置並合併推至 `ghcr.io/bs10081/youtube-music-bot`。
+- 根目錄 [package.json](package.json) 為單一版本事實來源（Single Source of Truth），自動標籤包含 `latest`、`main`、`sha-<commit>` 與 `<version>`；搭配 Watchtower 可於樹莓派自動拉取更新。
+
+---
+
+## 專案結構
+
+```text
+youtube-music-bot/
+├── package.json                  # 版本與後端腳本（Single Source of Truth）
+├── Dockerfile                    # 多階段精簡建置（Bun + mpv + yt-dlp，層級快取最佳化）
+├── docker-compose.yml            # GHCR + Watchtower 正式部署範本
+├── scripts/
+│   ├── sona-cli.ts               # SONA 命令列點歌與控制工具
+│   └── check-playback.ts         # 串流與 mpv 解碼驗證腳本
+├── src/                          # Bun + Hono 後端
+│   ├── server.ts                 # HTTP / WebSocket / /mcp / /llms.txt / SPA 靜態服務
+│   ├── routes/
+│   │   ├── api.ts                # REST API、NTP Clock 與 HTTP 206 音訊直連代理
+│   │   └── mcp.ts                # Remote MCP (Streamable HTTP JSON-RPC 2.0)
+│   ├── services/                 # queue / player / music / bpm / lyrics / room-auth / tokenbar / agent-tools
+│   ├── websocket/                # 即時狀態同步、曲庫同步與選配 Folia Bridge
+│   └── __tests__/                # 後端單元與整合測試（300+ 測試案例）
+└── frontend/                     # React 19 + Vite + Tailwind CSS v4 前端
+    ├── public/                   # PWA manifest、彩膠 App Icon、光學向量 Favicon、OG Banner
+    ├── src/sona/                 # SONA 雙腔體介面、彩膠唱盤、影院舞台、設定與鎖定頁
+    ├── src/hooks/                # WebSocket、雙音軌同步收聽（useWebAudioListener）與歌詞同步
+    └── tests/                    # Vitest + Testing Library 前端測試
+```
+
+## 授權
+
+MIT License — 最初基於 [youtube-music-cli](https://github.com/involvex/youtube-music-cli) 衍生並全面重構演進。

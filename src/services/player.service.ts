@@ -1765,6 +1765,9 @@ class PlayerService {
     });
     this.isPlaying = false;
     this.setSessionPaused(this.activeSession, true);
+    if (this.activeSession.usingPcmBus) {
+      getWebAudioStreamService().flushInput(this.activeSession.id);
+    }
   }
 
   resume(): void {
@@ -1782,6 +1785,7 @@ class PlayerService {
   stop(): void {
     log.debug("Stopping playback");
     this.stopAllSessions();
+    getWebAudioStreamService().flushInput();
   }
 
   setVolume(volume: number): void {
@@ -1945,6 +1949,9 @@ class PlayerService {
 
     log.debug("Seeking to position", { position });
     this.finalizeCrossfadeInterruption();
+    if (this.activeSession.usingPcmBus) {
+      getWebAudioStreamService().flushInput(this.activeSession.id);
+    }
     this.sendIpcCommand(this.activeSession, ["seek", position, "absolute"]);
   }
 

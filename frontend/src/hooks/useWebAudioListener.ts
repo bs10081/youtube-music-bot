@@ -145,7 +145,7 @@ export function useWebAudioListener(options?: {
 
     const sep = streamUrlRef.current.includes("?") ? "&" : "?";
     audio.src = `${streamUrlRef.current}${sep}t=${Date.now()}`;
-    audio.muted = localMuted;
+    audio.muted = localMuted || !isRoomPlaying;
 
     try {
       await audio.play();
@@ -160,7 +160,13 @@ export function useWebAudioListener(options?: {
         err instanceof Error ? err.message : "無法啟動網頁音訊串流",
       );
     }
-  }, [clearReconnectTimer, detachAudioElement, ensureAudioElement, localMuted]);
+  }, [
+    clearReconnectTimer,
+    detachAudioElement,
+    ensureAudioElement,
+    isRoomPlaying,
+    localMuted,
+  ]);
 
   const toggleListening = useCallback(async () => {
     if (desiredListeningRef.current || isListening || isConnecting) {
@@ -179,6 +185,13 @@ export function useWebAudioListener(options?: {
       return next;
     });
   }, []);
+
+  // Instant mute on room pause (keeps Safari <audio> gesture alive without 2s native buffer tail!)
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el || !isListening) return;
+    el.muted = localMuted || !isRoomPlaying;
+  }, [isListening, isRoomPlaying, localMuted]);
 
   // Automatically drop stream if server switches back to host-only mode
   useEffect(() => {

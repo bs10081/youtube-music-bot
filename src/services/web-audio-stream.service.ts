@@ -17,7 +17,7 @@ const ENCODER_IDLE_GRACE_MS = 5_000;
 const MODE_CACHE_KEY = "global";
 const MODE_CACHE_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 const SILENCE_FRAME = Buffer.alloc(MIXER_FRAME_BYTES);
-const BURST_RING_MAX_BYTES = 48 * 1024; // ~2 seconds of 192kbps MP3 for fast client start
+const BURST_RING_MAX_BYTES = 4 * 1024; // ~160ms of 192kbps MP3 (minimizes host-vs-web lag while keeping instant connect)
 
 interface PcmInputChannel {
   id: number;
@@ -499,6 +499,27 @@ class WebAudioStreamService {
     }
   }
 
+  /**
+   * Immediately discard buffered PCM for one deck (or all decks) on pause / seek / stop
+   * so host speakers and web encoder stop within ~80ms instead of draining 1.5-2s of stale audio.
+   */
+  flushInput(sessionId?: number): void {
+    if (sessionId !== undefined) {
+      const ch = this.inputs.get(sessionId);
+      if (ch) {
+        ch.chunks = [];
+        ch.bufferedBytes = 0;
+      }
+    } else {
+      for (const ch of this.inputs.values()) {
+        ch.chunks = [];
+        ch.bufferedBytes = 0;
+      }
+    }
+    this.burstRing = [];
+    this.burstRingBytes = 0;
+  }
+
   private ensureHostSinkRunning(): void {
     if (process.env.NODE_ENV === "test") return;
     if (
@@ -514,11 +535,13 @@ class WebAudioStreamService {
       "--no-video",
       "--no-terminal",
       "--msg-level=all=error",
+      "--cache=no",
+      "--demuxer-readahead-secs=0",
       "--demuxer=rawaudio",
       `--demuxer-rawaudio-rate=${MIXER_SAMPLE_RATE}`,
       "--demuxer-rawaudio-channels=stereo",
       "--demuxer-rawaudio-format=s16le",
-      "--audio-buffer=0.1",
+      "--audio-buffer=0.04",
       ...resolveHostAudioArgs(),
       "-",
     ];

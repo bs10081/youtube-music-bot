@@ -38,8 +38,6 @@ RUN bun run build
 
 # Stage 3: 極簡執行期映像（內建 Bun 同時兼任 yt-dlp EJS JS runtime，省去 125MB Deno + 60MB node_modules）
 FROM oven/bun:1.3.14-slim
-ARG APP_VERSION
-ARG APP_GIT_SHA
 ARG YTDLP_VERSION
 WORKDIR /app
 
@@ -68,6 +66,8 @@ RUN set -euxo pipefail; \
     chmod +x /usr/local/bin/yt-dlp; \
     yt-dlp --version && mpv --version && ffmpeg -version | head -n 1 && bun --version
 
+ARG APP_VERSION
+ARG APP_GIT_SHA
 COPY --from=backend-builder /app/dist ./dist
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 COPY package.json ./

@@ -38,6 +38,12 @@ describe("WebAudioStreamService & /api/audio/mode", () => {
     expect(mixed.readInt16LE(2)).toBe(-32768);
     expect(mixed.readInt16LE(4)).toBe(600);
     expect(mixed.readInt16LE(6)).toBe(0);
+
+    // Master output gain applied directly at mixer tail (~50ms latency)
+    const half = mixPcmFrames([a, b], 8, 0.5);
+    expect(half.readInt16LE(4)).toBe(300);
+    const muted = mixPcmFrames([a, b], 8, 0);
+    expect(muted.readInt16LE(4)).toBe(0);
   });
 
   test("defaults to featureEnabled=false and rejects web/both mode + /api/audio/live with 403", async () => {
@@ -63,7 +69,7 @@ describe("WebAudioStreamService & /api/audio/mode", () => {
     expect(liveRes.status).toBe(403);
   });
 
-  test("allows switching host -> web -> both -> host when WEB_STREAM_ENABLED=true", async () => {
+  test("allows switching host -> web -> both (lazy zero-overhead until listener connects) -> host", async () => {
     process.env.WEB_STREAM_ENABLED = "true";
     process.env.AUDIO_OUTPUT_MODE_DEFAULT = "host";
     delete process.env.ROOM_AUTH_ENABLED;
@@ -83,10 +89,25 @@ describe("WebAudioStreamService & /api/audio/mode", () => {
     expect(r1.busTopologyChanged).toBe(true);
     expect(svc.isUsingPcmBus()).toBe(true);
 
+    // Switching to both with 0 listeners drops back to zero-overhead native host audio!
     const r2 = svc.setMode("both");
     expect(r2.changed).toBe(true);
-    expect(r2.busTopologyChanged).toBe(false);
+    expect(r2.busTopologyChanged).toBe(true);
     expect(svc.getMode()).toBe("both");
+    expect(svc.isUsingPcmBus()).toBe(false);
+
+    // Connecting first web listener lazily activates PCM bus
+    let activatedCount = 0;
+    svc.onBusActivationNeeded(() => {
+      activatedCount += 1;
+    });
+    const abort = new AbortController();
+    const stream = svc.createListenerStream(abort.signal);
+    const reader = stream.getReader();
+    expect(svc.isUsingPcmBus()).toBe(true);
+    expect(activatedCount).toBe(1);
+    abort.abort();
+    await reader.cancel().catch(() => {});
 
     const r3 = svc.setMode("host");
     expect(r3.changed).toBe(true);

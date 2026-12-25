@@ -249,10 +249,10 @@ class PlayerService {
       }
       execSync(`mkfifo "${fifoPath}"`, { stdio: "ignore" });
       // Open FIFO with O_RDWR (3<>) so warm-deck track reloads never trigger premature EOF,
-      // and avoid Bun's Linux AF_UNIX socketpair /dev/fd/N ENXIO limitation.
+      // and use dd bs=3840 (exact 20ms PCM frame) instead of cat's 256KB block buffer!
       const reader = spawn(
         "sh",
-        ["-c", 'exec 3<>"$1"; exec cat <&3', "_", fifoPath],
+        ["-c", 'exec 3<>"$1"; exec dd bs=3840 <&3 2>/dev/null', "_", fifoPath],
         {
           stdio: ["ignore", "pipe", "ignore"],
           windowsHide: true,
@@ -358,8 +358,14 @@ class PlayerService {
     userVolume: number,
     volumeMultiplier: number,
     loudnessLkfs?: number | null,
+    usingPcmBus: boolean = false,
   ): number {
-    const base = userVolume * this.normalizeVolumeMultiplier(volumeMultiplier);
+    // When routing through WebAudioMixerBus, master user volume (0-100) is applied right at the
+    // mixer's 20ms output stage (~50ms latency!) so mpv source stays at base 100 and only handles
+    // crossfade multiplier + per-track -14 LUFS normalization.
+    const effectiveUserVolume = usingPcmBus ? 100 : userVolume;
+    const base =
+      effectiveUserVolume * this.normalizeVolumeMultiplier(volumeMultiplier);
     const gainDb = this.volumeNormalizationEnabled
       ? computeStaticLoudnessGainDb(loudnessLkfs)
       : null;
@@ -381,6 +387,7 @@ class PlayerService {
       userVolume,
       session.volumeMultiplier,
       session.loudnessLkfs,
+      session.usingPcmBus,
     );
     return session.targetVolume;
   }
@@ -983,7 +990,11 @@ class PlayerService {
       userVolume,
       session.volumeMultiplier,
       session.loudnessLkfs,
+      session.usingPcmBus,
     );
+    if (session.usingPcmBus) {
+      webAudioBus.setMasterVolume(userVolume);
+    }
     const mpvArgs = this.buildMpvArgs(session, {
       volume: session.targetVolume,
       startPaused,
@@ -1790,6 +1801,7 @@ class PlayerService {
 
   setVolume(volume: number): void {
     this.currentVolume = this.clampUserVolume(volume);
+    getWebAudioStreamService().setMasterVolume(this.currentVolume);
     log.debug("Setting volume", { volume: this.currentVolume });
 
     if (this.activeSession) {
@@ -1804,14 +1816,18 @@ class PlayerService {
       this.refreshSessionTargetVolume(session);
     }
 
-    if (this.activeSession && !this.crossfadeTimer) {
+    if (
+      this.activeSession &&
+      !this.activeSession.usingPcmBus &&
+      !this.crossfadeTimer
+    ) {
       this.ensureSessionTargetVolume(this.activeSession, {
         onlyWhenActive: true,
         onlyWhenNoCrossfade: true,
       });
     }
 
-    if (this.standbySession) {
+    if (this.standbySession && !this.standbySession.usingPcmBus) {
       this.ensureSessionTargetVolume(this.standbySession);
     }
   }

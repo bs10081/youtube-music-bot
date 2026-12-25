@@ -117,6 +117,9 @@ class QueueService {
     getWebAudioStreamService().onStatusChange(() => {
       this.broadcastState();
     });
+    getWebAudioStreamService().onBusActivationNeeded(() => {
+      void this.respawnActiveTrackForBusTopologyChange();
+    });
     // 監聽播放器事件
     const player = getPlayerService();
     player.onEvent((event) => {
@@ -1103,6 +1106,41 @@ class QueueService {
     };
   }
 
+  private async respawnActiveTrackForBusTopologyChange(): Promise<void> {
+    if (!this.currentTrack || this.isLoadingTrack) {
+      return;
+    }
+
+    const track = this.currentTrack;
+    const resumeAt = Math.max(0, Math.floor(this.currentPosition));
+    const wasPaused = this.isPaused;
+    this.clearPendingPreload();
+    this.resetCrossfadeState();
+
+    try {
+      const streamMeta =
+        this.currentStreamMeta?.url && this.currentAudioSource !== "mpv-fallback"
+          ? this.currentStreamMeta
+          : await getMusicService().getStreamUrl(track.videoId);
+      this.currentStreamMeta = streamMeta;
+      await getPlayerService().playUrl(streamMeta.url, {
+        trackId: track.videoId,
+        loudnessLkfs: streamMeta.loudnessLkfs,
+        startSeconds: resumeAt,
+        forceRespawn: true,
+      });
+      if (wasPaused) {
+        getPlayerService().pause();
+      }
+      void this.syncNextTrackPreload({ force: true });
+    } catch (error) {
+      log.warn("Failed to seamlessly respawn active track for PCM bus topology change", {
+        error: error instanceof Error ? error.message : String(error),
+        videoId: track.videoId,
+      });
+    }
+  }
+
   async setPlaybackOutputMode(
     nextMode: PlaybackOutputMode,
   ): Promise<WebAudioStatus> {
@@ -1111,36 +1149,8 @@ class QueueService {
     this.broadcastState();
 
     // 若在播放期間跨「實體直出 ↔ PCM 軟體匯流排」拓樸切換，於當前秒數無縫重啟 active mpv
-    if (busTopologyChanged && this.currentTrack) {
-      const track = this.currentTrack;
-      const resumeAt = Math.max(0, Math.floor(this.currentPosition));
-      const wasPaused = this.isPaused;
-      this.clearPendingPreload();
-      this.resetCrossfadeState();
-
-      try {
-        const streamMeta =
-          this.currentStreamMeta?.url && this.currentAudioSource !== "mpv-fallback"
-            ? this.currentStreamMeta
-            : await getMusicService().getStreamUrl(track.videoId);
-        this.currentStreamMeta = streamMeta;
-        await getPlayerService().playUrl(streamMeta.url, {
-          trackId: track.videoId,
-          loudnessLkfs: streamMeta.loudnessLkfs,
-          startSeconds: resumeAt,
-          forceRespawn: true,
-        });
-        if (wasPaused) {
-          getPlayerService().pause();
-        }
-        void this.syncNextTrackPreload({ force: true });
-      } catch (error) {
-        log.warn("Failed to seamlessly respawn active track after output mode switch", {
-          error: error instanceof Error ? error.message : String(error),
-          mode: nextMode,
-          videoId: track.videoId,
-        });
-      }
+    if (busTopologyChanged) {
+      await this.respawnActiveTrackForBusTopologyChange();
     }
 
     return status;

@@ -87,7 +87,7 @@ export function LiveDeck({
   }, [volume, isVolDragging]);
 
   const sendVolumeThrottled = useMemo(
-    () => throttle((v: number) => void api.setVolume(v), 180),
+    () => throttle((v: number) => void api.setVolume(v), 60),
     [],
   );
   const commitVolumeDebounced = useMemo(
@@ -95,7 +95,7 @@ export function LiveDeck({
       debounce((v: number) => {
         void api.setVolume(v);
         setIsVolDragging(false);
-      }, 120),
+      }, 80),
     [],
   );
 

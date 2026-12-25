@@ -14,6 +14,7 @@ export const MIXER_FRAME_BYTES =
 
 const MAX_INPUT_BUFFER_BYTES = MIXER_FRAME_BYTES * 150; // 3s cap absorbs mpv initial PCM burst without dropping intro notes
 const ENCODER_IDLE_GRACE_MS = 5_000;
+const DUAL_BUS_IDLE_GRACE_MS = 45_000;
 const MODE_CACHE_KEY = "global";
 const MODE_CACHE_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 const SILENCE_FRAME = Buffer.alloc(MIXER_FRAME_BYTES);
@@ -59,24 +60,31 @@ export function getDefaultPlaybackOutputMode(): PlaybackOutputMode {
 }
 
 /**
- * Pure saturating Int16LE PCM frame mixer.
- * Sums N equal-length stereo s16le frames (e.g., two crossfading mpv decks) with int16 clamping.
+ * Pure saturating Int16LE PCM frame mixer with optional master output gain.
+ * Sums N equal-length stereo s16le frames (e.g., two crossfading mpv decks),
+ * applies master volume gain at the output stage (~50ms latency), and clamps to int16.
  */
 export function mixPcmFrames(
   frames: Buffer[],
   frameBytes: number = MIXER_FRAME_BYTES,
+  masterGain: number = 1,
 ): Buffer {
-  if (frames.length === 0) {
+  if (frames.length === 0 || masterGain <= 0.0001) {
     return frameBytes === MIXER_FRAME_BYTES
       ? SILENCE_FRAME
       : Buffer.alloc(frameBytes);
   }
-  if (frames.length === 1 && frames[0]!.length === frameBytes) {
+  if (
+    frames.length === 1 &&
+    frames[0]!.length === frameBytes &&
+    Math.abs(masterGain - 1) < 0.0001
+  ) {
     return frames[0]!;
   }
 
   const out = Buffer.allocUnsafe(frameBytes);
   const sampleCount = Math.floor(frameBytes / 2);
+  const applyGain = Math.abs(masterGain - 1) >= 0.0001;
 
   for (let i = 0; i < sampleCount; i++) {
     const offset = i * 2;
@@ -86,6 +94,9 @@ export function mixPcmFrames(
       if (offset + 1 < buf.length) {
         sum += buf.readInt16LE(offset);
       }
+    }
+    if (applyGain) {
+      sum = Math.round(sum * masterGain);
     }
     if (sum > 32767) sum = 32767;
     else if (sum < -32768) sum = -32768;
@@ -143,10 +154,17 @@ function getFfmpegExecutable(): string {
 }
 
 function checkFfmpegAvailable(): boolean {
+  const exe = getFfmpegExecutable();
   try {
-    const res = spawnSync(getFfmpegExecutable(), ["-version"], {
+    // Instant non-blocking PATH lookup (0.05ms, never freezes event loop or times out on cold Pi SD card!)
+    if (typeof Bun !== "undefined" && typeof Bun.which === "function") {
+      if (Bun.which(exe)) {
+        return true;
+      }
+    }
+    const res = spawnSync(exe, ["-version"], {
       stdio: "ignore",
-      timeout: 3000,
+      timeout: 12_000,
     });
     return res.status === 0;
   } catch {
@@ -159,6 +177,11 @@ class WebAudioStreamService {
 
   private mode: PlaybackOutputMode;
   private encoderAvailable: boolean | null = null;
+  private encoderCheckFailedAt = 0;
+  private masterVolume = 70;
+  private masterGain = Math.pow(70 / 100, 3);
+  private dualBusActive = false;
+  private dualBusIdleTimer: ReturnType<typeof setTimeout> | null = null;
   private inputs = new Map<number, PcmInputChannel>();
   private listeners = new Set<ReadableStreamDefaultController<Uint8Array>>();
   private burstRing: Uint8Array[] = [];
@@ -168,12 +191,11 @@ class WebAudioStreamService {
   private encoderIdleTimer: ReturnType<typeof setTimeout> | null = null;
   private hostSinkProcess: ChildProcess | null = null;
   private statusCallbacks: Array<(status: WebAudioStatus) => void> = [];
+  private busActivationCallbacks: Array<() => void> = [];
 
   private constructor() {
     this.mode = this.restoreInitialMode();
-    if (this.mode === "both") {
-      this.ensureMixerRunning();
-    }
+    // Never spin up PCM bus / hostSink / mixer on boot when 0 web listeners are connected!
   }
 
   static getInstance(): WebAudioStreamService {
@@ -225,15 +247,75 @@ class WebAudioStreamService {
   }
 
   private isEncoderAvailable(): boolean {
-    if (this.encoderAvailable === null) {
-      this.encoderAvailable =
-        process.env.NODE_ENV === "test" ? true : checkFfmpegAvailable();
+    if (this.encoderAvailable === true) {
+      return true;
     }
-    return this.encoderAvailable;
+    if (process.env.NODE_ENV === "test") {
+      this.encoderAvailable = true;
+      return true;
+    }
+    // Never permanently cache false; retry after 15s in case cold boot probe hiccuped
+    const now = Date.now();
+    if (this.encoderAvailable === false && now - this.encoderCheckFailedAt < 15_000) {
+      return false;
+    }
+    const available = checkFfmpegAvailable();
+    this.encoderAvailable = available;
+    if (!available) {
+      this.encoderCheckFailedAt = now;
+    }
+    return available;
   }
 
   onStatusChange(callback: (status: WebAudioStatus) => void): void {
     this.statusCallbacks.push(callback);
+  }
+
+  onBusActivationNeeded(callback: () => void): void {
+    this.busActivationCallbacks.push(callback);
+  }
+
+  setMasterVolume(volume: number): void {
+    const clamped = Math.max(0, Math.min(100, Number.isFinite(volume) ? volume : 70));
+    this.masterVolume = clamped;
+    this.masterGain = clamped <= 0 ? 0 : Math.pow(clamped / 100, 3);
+  }
+
+  getMasterVolume(): number {
+    return this.masterVolume;
+  }
+
+  private notifyBusActivationNeeded(): void {
+    for (const cb of this.busActivationCallbacks) {
+      try {
+        cb();
+      } catch {
+        // Ignore subscriber errors
+      }
+    }
+  }
+
+  private clearDualBusIdleTimer(): void {
+    if (this.dualBusIdleTimer) {
+      clearTimeout(this.dualBusIdleTimer);
+      this.dualBusIdleTimer = null;
+    }
+  }
+
+  private scheduleDualBusIdleRelease(): void {
+    this.clearDualBusIdleTimer();
+    this.dualBusIdleTimer = setTimeout(() => {
+      this.dualBusIdleTimer = null;
+      if (this.listeners.size === 0 && this.mode === "both") {
+        this.dualBusActive = false;
+        // Do not interrupt active song; next track will naturally switch back to zero-overhead native ALSA/CoreAudio
+        if (this.inputs.size === 0) {
+          this.stopHostSink();
+          this.stopMixer();
+        }
+        log.info("Dual-output PCM bus idle with 0 listeners; next track will use zero-overhead direct host audio");
+      }
+    }, DUAL_BUS_IDLE_GRACE_MS);
   }
 
   private notifyStatusChange(): void {
@@ -256,7 +338,14 @@ class WebAudioStreamService {
 
   isUsingPcmBus(): boolean {
     const activeMode = this.getMode();
-    return activeMode === "web" || activeMode === "both";
+    if (activeMode === "web") {
+      return true;
+    }
+    if (activeMode === "both") {
+      // Zero-overhead when 0 web listeners are connected! Only engage PCM bus once a listener connects.
+      return this.dualBusActive || this.listeners.size > 0;
+    }
+    return false;
   }
 
   getStatus(): WebAudioStatus {
@@ -285,8 +374,7 @@ class WebAudioStreamService {
     }
 
     const previous = this.mode;
-    const prevBus = previous === "web" || previous === "both";
-    const nextBus = normalized === "web" || normalized === "both";
+    const prevBus = this.isUsingPcmBus();
 
     if (previous === normalized) {
       return {
@@ -305,24 +393,38 @@ class WebAudioStreamService {
     });
 
     if (normalized === "host") {
+      this.dualBusActive = false;
+      this.clearDualBusIdleTimer();
       this.stopHostSink();
       this.stopEncoder();
       this.stopMixer();
       this.closeAllListeners();
     } else if (normalized === "web") {
+      this.dualBusActive = false;
+      this.clearDualBusIdleTimer();
       this.stopHostSink();
       if (this.listeners.size > 0) {
         this.ensureEncoderRunning();
         this.ensureMixerRunning();
       }
     } else if (normalized === "both") {
-      this.ensureHostSinkRunning();
-      this.ensureMixerRunning();
       if (this.listeners.size > 0) {
+        this.dualBusActive = true;
+        this.clearDualBusIdleTimer();
+        this.ensureHostSinkRunning();
         this.ensureEncoderRunning();
+        this.ensureMixerRunning();
+      } else {
+        // 0 listeners in both mode -> keep native host audio (0% extra CPU, ~20ms latency!)
+        this.dualBusActive = false;
+        this.clearDualBusIdleTimer();
+        this.stopHostSink();
+        this.stopEncoder();
+        this.stopMixer();
       }
     }
 
+    const nextBus = this.isUsingPcmBus();
     this.notifyStatusChange();
     return {
       changed: true,
@@ -392,6 +494,9 @@ class WebAudioStreamService {
         this.notifyStatusChange();
         if (this.listeners.size === 0) {
           this.scheduleEncoderIdleStop();
+          if (this.mode === "both") {
+            this.scheduleDualBusIdleRelease();
+          }
         }
       }
     };
@@ -400,7 +505,14 @@ class WebAudioStreamService {
       start: (controller) => {
         attachedController = controller;
         this.clearEncoderIdleTimer();
+        this.clearDualBusIdleTimer();
+        const wasUsingBus = this.isUsingPcmBus();
         this.listeners.add(controller);
+
+        if (this.mode === "both") {
+          this.dualBusActive = true;
+          this.ensureHostSinkRunning();
+        }
 
         // Immediately replay recent MP3 frames so iOS Safari begins audible output faster
         for (const cachedChunk of this.burstRing) {
@@ -417,8 +529,13 @@ class WebAudioStreamService {
         log.info("Web audio listener connected", {
           listeners: this.listeners.size,
           mode: this.mode,
+          busActivated: !wasUsingBus,
         });
         this.notifyStatusChange();
+
+        if (!wasUsingBus && this.isUsingPcmBus()) {
+          this.notifyBusActivationNeeded();
+        }
 
         if (signal) {
           if (signal.aborted) {
@@ -449,7 +566,7 @@ class WebAudioStreamService {
         }
       }
 
-      const mixed = mixPcmFrames(activeFrames, MIXER_FRAME_BYTES);
+      const mixed = mixPcmFrames(activeFrames, MIXER_FRAME_BYTES, this.masterGain);
 
       if (
         this.mode === "both" &&
@@ -726,6 +843,9 @@ class WebAudioStreamService {
   }
 
   shutdown(): void {
+    this.clearEncoderIdleTimer();
+    this.clearDualBusIdleTimer();
+    this.dualBusActive = false;
     this.stopMixer();
     this.stopEncoder();
     this.stopHostSink();

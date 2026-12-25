@@ -84,9 +84,13 @@ function readStoredBool(key: string): boolean | null {
   }
 }
 
-function readStoredVolume(): number {
+export function readStoredVolume(): number {
   try {
-    const raw = Number(localStorage.getItem(STORAGE_KEY_LOCAL_VOLUME));
+    const rawStr = localStorage.getItem(STORAGE_KEY_LOCAL_VOLUME);
+    if (rawStr === null || rawStr.trim() === "") {
+      return 100;
+    }
+    const raw = Number(rawStr);
     if (Number.isFinite(raw) && raw >= 0 && raw <= 100) {
       return Math.round(raw);
     }
@@ -1054,8 +1058,20 @@ export function useWebAudioListener(options?: {
       if (shouldPlay) {
         try {
           await activeDeck.play();
-          if (syncEpochRef.current !== epoch || localPausedRef.current) {
-            activeDeck.pause();
+          // Only abort/pause if listening was stopped, locally paused, or another track/deck took over.
+          // NEVER pause the active deck when a redundant sync call for the SAME track bumped syncEpochRef!
+          if (
+            !desiredListeningRef.current ||
+            localPausedRef.current ||
+            activeSlotRef.current !== activeSlot ||
+            loadedTrackIdRef.current !== videoId
+          ) {
+            if (activeSlotRef.current !== activeSlot || !desiredListeningRef.current || localPausedRef.current) {
+              activeDeck.pause();
+            }
+            return;
+          }
+          if (syncEpochRef.current !== epoch) {
             return;
           }
           setIsConnecting(false);
@@ -1322,6 +1338,17 @@ export function useWebAudioListener(options?: {
     if (!isListening || !desiredListeningRef.current || isLocalPaused) return;
     const videoId = currentTrack?.videoId ?? null;
     const shouldPlay = Boolean(videoId) && isRoomPlaying && !isLoadingTrack;
+    // Skip redundant sync if startListening/resumeLocal already initiated playback for this exact track
+    const activeDeck = decksRef.current[activeSlotRef.current];
+    if (
+      videoId &&
+      shouldPlay &&
+      loadedTrackIdRef.current === videoId &&
+      activeDeck &&
+      !activeDeck.paused
+    ) {
+      return;
+    }
     const timer = window.setTimeout(() => {
       void syncAudioToTrackAndRoom(videoId, shouldPlay, shouldPlay);
     }, 0);

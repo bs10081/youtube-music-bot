@@ -6,7 +6,7 @@
 
 > 一座專為共享空間與私人書房打造的黑膠聆聽室 WebUI —— 基於 YouTube Music、Bun、Hono 與 mpv，結合 **Swiss Acoustic Monolith** 設計系統、**主機與瀏覽器毫秒級同步收聽**、**限定彩膠唱盤**、**原生 AI Agent 接入（Remote MCP / Tokenbar / CLI）** 與 **樹莓派 3B 等級低資源極致最佳化**。
 
-![Version](https://img.shields.io/badge/version-0.22.0-ff4d1a?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.22.1-ff4d1a?style=flat-square)
 ![Runtime](https://img.shields.io/badge/runtime-Bun-f5f3ee?style=flat-square)
 ![Frontend](https://img.shields.io/badge/frontend-React%2019%20%2B%20Vite-141418?style=flat-square)
 ![Registry](https://img.shields.io/badge/image-GHCR%20amd64%20%2F%20arm64-0e0e11?style=flat-square)

@@ -9,6 +9,7 @@ import {
   computeSyncAdjustment,
   computeWebKitFineSnap,
   MAX_PRECACHE_BYTES,
+  readStoredVolume,
   shouldPrecacheTrackByLength,
   updateAdaptiveSeekLead,
   type WebAudioListenerHandle,
@@ -31,9 +32,11 @@ test("CratesPane renders curated records and queues a selected track via discove
     duration: 185,
   };
   usePlayerStore.setState({ connectionStatus: "connected" });
+  const initSpy = vi
+    .spyOn(useDiscoverStore.getState(), "initialize")
+    .mockResolvedValue(undefined);
   useDiscoverStore.setState({
     initialized: true,
-    initialize: vi.fn(),
     sections: [
       {
         id: "test",
@@ -58,7 +61,9 @@ test("CratesPane renders curated records and queues a selected track via discove
   const queueSpy = vi
     .spyOn(api, "queueDiscoverTrack")
     .mockResolvedValue({ success: true });
-  vi.spyOn(useDiscoverStore.getState(), "refreshMarkets").mockResolvedValue(null);
+  const refreshMarketsSpy = vi
+    .spyOn(useDiscoverStore.getState(), "refreshMarkets")
+    .mockResolvedValue(null);
 
   render(
     <ToastProvider>
@@ -69,6 +74,8 @@ test("CratesPane renders curated records and queues a selected track via discove
   expect(screen.getByRole("heading", { name: "精選唱片架" })).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "加入佇列：Vinyl Track" }));
   await waitFor(() => expect(queueSpy).toHaveBeenCalledWith(track, undefined));
+  initSpy.mockRestore();
+  refreshMarketsSpy.mockRestore();
 });
 
 test("LiveDeck transport pauses and plays via real API while keeping server state authoritative", async () => {
@@ -568,6 +575,15 @@ test("computeSyncAdjustment implements 3-zone Spotify-style clock phase lock (lo
   expect(shouldPrecacheTrackByLength(String(4 * 1024 * 1024))).toBe(true);
   expect(shouldPrecacheTrackByLength(String(MAX_PRECACHE_BYTES))).toBe(true);
   expect(shouldPrecacheTrackByLength(String(MAX_PRECACHE_BYTES + 1))).toBe(false);
+
+  // Regression: unset localStorage local volume MUST default to 100 (NEVER Number(null) === 0!)
+  localStorage.removeItem("sona-web-local-volume");
+  expect(readStoredVolume()).toBe(100);
+  localStorage.setItem("sona-web-local-volume", "");
+  expect(readStoredVolume()).toBe(100);
+  localStorage.setItem("sona-web-local-volume", "65");
+  expect(readStoredVolume()).toBe(65);
+  localStorage.removeItem("sona-web-local-volume");
 });
 
 test("Apple Music Radio decoupled mode pauses/volumes locally without touching Host and locks skip/seek by default", async () => {
@@ -669,4 +685,62 @@ test("Apple Music Radio decoupled mode pauses/volumes locally without touching H
   expect(screen.getByText("LIVE PAUSED")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "回到直播" }));
   expect(toggleLocalSpy).toHaveBeenCalledTimes(2);
+});
+
+test("discoverStore.initialize() recovers cleanly after a failed/401 initial attempt instead of staying permanently blank", async () => {
+  useDiscoverStore.setState({
+    initialized: false,
+    markets: [],
+    topRequested: [],
+    moods: [],
+    sections: [],
+    isMarketsLoading: false,
+    isFeedLoading: false,
+    marketsError: null,
+    feedError: null,
+  });
+
+  const marketsSpy = vi
+    .spyOn(api, "getDiscoverMarkets")
+    .mockResolvedValueOnce({ success: false, error: "Unauthorized" })
+    .mockResolvedValueOnce({
+      success: true,
+      data: {
+        markets: [{ code: "TW", label: "台灣", lang: "zh-TW" }],
+        defaultMarket: "TW",
+        topRequested: [],
+      },
+    });
+  const feedSpy = vi
+    .spyOn(api, "getDiscoverFeed")
+    .mockResolvedValueOnce({ success: false, error: "Unauthorized" })
+    .mockResolvedValueOnce({
+      success: true,
+      data: {
+        market: "TW",
+        moods: [],
+        selectedMood: null,
+        sections: [
+          {
+            id: "s1",
+            title: "精選唱片架",
+            items: [],
+          },
+        ],
+        warnings: [],
+        fetchedAt: new Date().toISOString(),
+      },
+    });
+
+  // First attempt fails (e.g. 401 before auth cookie settles): must NOT poison initialized=true
+  await useDiscoverStore.getState().initialize();
+  expect(useDiscoverStore.getState().initialized).toBe(false);
+  expect(useDiscoverStore.getState().sections).toHaveLength(0);
+
+  // Second attempt after auth settles: must fetch and hydrate sections cleanly
+  await useDiscoverStore.getState().initialize();
+  expect(useDiscoverStore.getState().initialized).toBe(true);
+  expect(useDiscoverStore.getState().sections).toHaveLength(1);
+  expect(marketsSpy).toHaveBeenCalledTimes(2);
+  expect(feedSpy).toHaveBeenCalledTimes(2);
 });

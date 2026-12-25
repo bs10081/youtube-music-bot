@@ -218,6 +218,30 @@ export function CratesPane({
     void initialize();
   }, [initialize]);
 
+  // If initial fetch happened before WebSocket settled, auto-retry once connected (never loops on API errors)
+  useEffect(() => {
+    if (
+      connected &&
+      !store.initialized &&
+      !store.feedError &&
+      !store.marketsError &&
+      store.sections.length === 0 &&
+      !store.isFeedLoading &&
+      !store.isMarketsLoading
+    ) {
+      void initialize();
+    }
+  }, [
+    connected,
+    initialize,
+    store.initialized,
+    store.feedError,
+    store.marketsError,
+    store.sections.length,
+    store.isFeedLoading,
+    store.isMarketsLoading,
+  ]);
+
   const marketItems = store.sections
     .filter((s) => s.origin !== "personal")
     .flatMap((s) => s.items);
@@ -444,6 +468,29 @@ export function CratesPane({
           <span>LOADING CRATES…</span>
         </div>
       )}
+
+      {!store.isFeedLoading &&
+        !store.isMarketsLoading &&
+        store.sections.length === 0 &&
+        store.topRequested.length === 0 && (
+          <div className="sona-empty">
+            <Music2 size={32} strokeWidth={1.2} />
+            <h3>唱片架正在準備中</h3>
+            <p>
+              {store.feedError || store.marketsError || "暫時無法取得推薦唱片，請稍後再試。"}
+            </p>
+            <button
+              type="button"
+              className="sona-btn-solid mt-2"
+              onClick={() => {
+                void store.refreshMarkets();
+                void store.refreshFeed();
+              }}
+            >
+              重新載入唱片架
+            </button>
+          </div>
+        )}
 
       {/* Room Top Requested Swiss Ledger */}
       {store.topRequested.length > 0 && !store.selectedMoodKey && (

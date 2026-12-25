@@ -54,7 +54,8 @@ export const useDiscoverStore = create<DiscoverStore>((set, get) => ({
   marketsError: null,
   feedError: null,
   initialize: async () => {
-    if (get().initialized) {
+    const current = get();
+    if (current.initialized && current.sections.length > 0) {
       return;
     }
 
@@ -71,12 +72,16 @@ export const useDiscoverStore = create<DiscoverStore>((set, get) => ({
           ? get().selectedMarket
           : marketsResponse?.defaultMarket ?? DEFAULT_DISCOVER_MARKET;
 
-      await get().loadFeed({
+      const feedResponse = await get().loadFeed({
         market: targetMarket,
         moodKey: get().selectedMoodKey,
       });
 
-      set({ initialized: true });
+      // Only mark initialized when feed actually succeeded so a transient 401/offline boot
+      // never poisons the Explore pane into staying blank forever.
+      if (feedResponse !== null) {
+        set({ initialized: true });
+      }
     })().finally(() => {
       initializePromise = null;
     });

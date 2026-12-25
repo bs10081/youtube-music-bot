@@ -104,7 +104,7 @@ function SonaConsole() {
   } = useRoomAuth();
   const isLocked = authReady && authSession.authEnabled && !authSession.role;
 
-  useWebSocket(!isLocked);
+  useWebSocket(authReady && !isLocked);
   useLibraryPlaybackSync();
   useLibrarySync();
   useArtworkTheme();
@@ -409,6 +409,17 @@ function SonaConsole() {
   const isUrl = /^https?:\/\/(www\.)?(youtube\.com|youtu\.be|music\.youtube\.com)/i.test(
     query.trim(),
   );
+
+  if (!authReady) {
+    return (
+      <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[var(--deck-bg)] text-[var(--ink)]">
+        <div className="flex items-center gap-2.5">
+          <span className="sona-led is-live" aria-hidden="true" />
+          <span className="sona-wordmark">SONA</span>
+        </div>
+      </div>
+    );
+  }
 
   if (isLocked) {
     return <RoomLockScreen onUnlock={unlockWithToken} />;

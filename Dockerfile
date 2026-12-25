@@ -46,6 +46,7 @@ WORKDIR /app
 # hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends \
     mpv \
+    ffmpeg \
     pulseaudio-utils \
     ca-certificates \
     curl \
@@ -65,7 +66,7 @@ RUN set -euxo pipefail; \
     echo "${expected_sha}  /usr/local/bin/yt-dlp" | sha256sum -c -; \
     rm /tmp/yt-dlp-SHA2-256SUMS; \
     chmod +x /usr/local/bin/yt-dlp; \
-    yt-dlp --version && mpv --version && bun --version
+    yt-dlp --version && mpv --version && ffmpeg -version | head -n 1 && bun --version
 
 COPY --from=backend-builder /app/dist ./dist
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
@@ -78,6 +79,10 @@ ENV APP_GIT_SHA=${APP_GIT_SHA}
 ENV SYNC_STATE_DB_PATH=/data/sync-state.sqlite
 ENV APP_CACHE_DB_PATH=/data/app-cache.sqlite
 ENV YTDLP_JS_RUNTIMES=bun
+ENV WEB_STREAM_ENABLED=false
+ENV AUDIO_OUTPUT_MODE_DEFAULT=host
+ENV ROOM_AUTH_ENABLED=false
+ENV TOKENBAR_ENABLED=false
 
 LABEL org.opencontainers.image.version="${APP_VERSION}"
 LABEL org.opencontainers.image.revision="${APP_GIT_SHA}"

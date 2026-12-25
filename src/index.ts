@@ -8,6 +8,8 @@ import {
   resolveFoliaPort,
   stopFoliaServer,
 } from "./websocket/folia-bridge.ts";
+import { getWebAudioStreamService } from "./services/web-audio-stream.service.ts";
+import { getTokenbarBridgeService } from "./services/tokenbar-bridge.service.ts";
 
 const metadata = getAppMetadata();
 validateEnvironment();
@@ -19,6 +21,8 @@ const displayHost = process.env.HOST?.trim() || "localhost";
 // 這裡停止接受新連線後明確退出,避免 Ctrl+C / docker stop 時卡住。
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
+    getTokenbarBridgeService().stop();
+    getWebAudioStreamService().shutdown();
     stopFoliaServer();
     server.stop();
     process.exit(0);

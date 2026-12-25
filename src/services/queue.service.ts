@@ -1,16 +1,19 @@
 import type {
   AudioTelemetry,
+  PlaybackOutputMode,
   QueueOrigin,
   Track,
   PlaybackState,
   PlaybackProgress,
   PlaybackSettings,
   StreamUrlResult,
+  WebAudioStatus,
 } from "../types/index.ts";
 import { getPlayerService } from "./player.service.ts";
 import { getMusicService } from "./music.service.ts";
 import { getDiscoverService } from "./discover.service.ts";
 import { getBpmService } from "./bpm.service.ts";
+import { getWebAudioStreamService } from "./web-audio-stream.service.ts";
 import { getAppCacheStore } from "./app-db.ts";
 import {
   normalizeArtistKey,
@@ -111,6 +114,9 @@ class QueueService {
 
   private constructor() {
     this.restorePersistedRadioState();
+    getWebAudioStreamService().onStatusChange(() => {
+      this.broadcastState();
+    });
     // 監聽播放器事件
     const player = getPlayerService();
     player.onEvent((event) => {
@@ -1060,7 +1066,51 @@ class QueueService {
       syncedAt: Date.now(),
       preloadedTrackId: player.getPreloadedTrackId(),
       audioTelemetry: this.buildAudioTelemetry(),
+      webAudio: getWebAudioStreamService().getStatus(),
     };
+  }
+
+  async setPlaybackOutputMode(
+    nextMode: PlaybackOutputMode,
+  ): Promise<WebAudioStatus> {
+    const webAudio = getWebAudioStreamService();
+    const { busTopologyChanged, status } = webAudio.setMode(nextMode);
+    this.broadcastState();
+
+    // 若在播放期間跨「實體直出 ↔ PCM 軟體匯流排」拓樸切換，於當前秒數無縫重啟 active mpv
+    if (busTopologyChanged && this.currentTrack) {
+      const track = this.currentTrack;
+      const resumeAt = Math.max(0, Math.floor(this.currentPosition));
+      const wasPaused = this.isPaused;
+      this.clearPendingPreload();
+      this.resetCrossfadeState();
+
+      try {
+        const streamMeta =
+          this.currentStreamMeta?.url && this.currentAudioSource !== "mpv-fallback"
+            ? this.currentStreamMeta
+            : await getMusicService().getStreamUrl(track.videoId);
+        this.currentStreamMeta = streamMeta;
+        await getPlayerService().playUrl(streamMeta.url, {
+          trackId: track.videoId,
+          loudnessLkfs: streamMeta.loudnessLkfs,
+          startSeconds: resumeAt,
+          forceRespawn: true,
+        });
+        if (wasPaused) {
+          getPlayerService().pause();
+        }
+        void this.syncNextTrackPreload({ force: true });
+      } catch (error) {
+        log.warn("Failed to seamlessly respawn active track after output mode switch", {
+          error: error instanceof Error ? error.message : String(error),
+          mode: nextMode,
+          videoId: track.videoId,
+        });
+      }
+    }
+
+    return status;
   }
 
   getProgress(): PlaybackProgress {

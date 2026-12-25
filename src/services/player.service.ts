@@ -1,8 +1,15 @@
 import { spawn, execSync, type ChildProcess } from "node:child_process";
 import { connect, type Socket } from "node:net";
+import type { Readable } from "node:stream";
 import { log } from "../utils/logger.ts";
 import { getMpvYtdlRawOptions, getYtDlpExecutable } from "../utils/ytdlp.ts";
 import { getMpvExecutable } from "../utils/runtime-dependencies.ts";
+import {
+  getWebAudioStreamService,
+  MIXER_CHANNELS,
+  MIXER_SAMPLE_RATE,
+  type PcmInputHandle,
+} from "./web-audio-stream.service.ts";
 
 export type PlayerEventCallback = (event: {
   timePos?: number;
@@ -43,6 +50,8 @@ type PlayerSession = {
   trackId: string | null;
   confirmation: SessionConfirmation | null;
   reusedDeck?: boolean;
+  usingPcmBus: boolean;
+  pcmInput: PcmInputHandle | null;
 };
 
 const CROSSFADE_TICK_MS = 50;
@@ -225,7 +234,19 @@ class PlayerService {
     return `/tmp/mpvsocket-${process.pid}-${sessionId}`;
   }
 
-  private getAudioArgs(): string[] {
+  private getAudioArgs(usePcmBus: boolean = false): string[] {
+    if (usePcmBus) {
+      log.debug("Using PCM kernel pipe (/dev/fd/3) for WebAudioMixerBus");
+      return [
+        "--ao=pcm",
+        "--ao-pcm-waveheader=no",
+        "--ao-pcm-file=/dev/fd/3",
+        `--audio-channels=${MIXER_CHANNELS === 2 ? "stereo" : "mono"}`,
+        `--audio-samplerate=${MIXER_SAMPLE_RATE}`,
+        "--audio-format=s16",
+      ];
+    }
+
     if (process.platform === "darwin") {
       log.debug("Using CoreAudio for macOS");
       return ["--ao=coreaudio"];
@@ -289,10 +310,16 @@ class PlayerService {
 
   private buildMpvArgs(
     session: PlayerSession,
-    options: { volume: number; startPaused: boolean },
+    options: { volume: number; startPaused: boolean; startSeconds?: number },
   ): string[] {
     const norm = buildNormalizationAudioFilter(session.loudnessLkfs);
     session.appliedGainDb = this.volumeNormalizationEnabled ? norm.gainDb : null;
+    const startSec =
+      typeof options.startSeconds === "number" &&
+      Number.isFinite(options.startSeconds) &&
+      options.startSeconds > 1
+        ? Math.floor(options.startSeconds)
+        : null;
     const mpvArgs = [
       "--no-video",
       "--idle=yes",
@@ -305,11 +332,12 @@ class PlayerService {
       "--cache-secs=30",
       "--network-timeout=60",
       "--gapless-audio=yes",
+      ...(startSec !== null ? [`--start=${startSec}`] : []),
       ...(options.startPaused ? ["--pause=yes"] : []),
       ...(this.volumeNormalizationEnabled && norm.filter
         ? [`--af=${norm.filter}`]
         : []),
-      ...this.getAudioArgs(),
+      ...this.getAudioArgs(session.usingPcmBus),
     ];
 
     if (session.source.type === "youtube") {
@@ -814,12 +842,16 @@ class PlayerService {
     purpose: SessionPurpose;
     trackId?: string | null;
     startPaused?: boolean;
+    startSeconds?: number;
     volume?: number;
     volumeMultiplier?: number;
     loudnessLkfs?: number | null;
     confirmMode: SessionConfirmMode;
   }): { session: PlayerSession; ready: Promise<boolean> } {
     const sessionId = ++this.playSessionId;
+    const webAudioBus = getWebAudioStreamService();
+    const usePcmBus =
+      process.platform !== "win32" && webAudioBus.isUsingPcmBus();
     const session: PlayerSession = {
       id: sessionId,
       purpose: options.purpose,
@@ -838,6 +870,8 @@ class PlayerService {
       trackId: options.trackId ?? null,
       confirmation: null,
       reusedDeck: false,
+      usingPcmBus: usePcmBus,
+      pcmInput: null,
     };
 
     const startPaused = options.startPaused ?? false;
@@ -853,6 +887,7 @@ class PlayerService {
     const mpvArgs = this.buildMpvArgs(session, {
       volume: session.targetVolume,
       startPaused,
+      startSeconds: options.startSeconds,
     });
     const mpvCommand = getMpvExecutable();
 
@@ -865,14 +900,39 @@ class PlayerService {
       ipcPath: session.ipcPath,
       platform: process.platform,
       startPaused,
+      usePcmBus,
     });
 
     const spawnedProcess = spawn(mpvCommand, mpvArgs, {
       detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: usePcmBus
+        ? ["ignore", "pipe", "pipe", "pipe"]
+        : ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
     session.process = spawnedProcess;
+
+    if (usePcmBus) {
+      const pcmPipe = spawnedProcess.stdio[3] as Readable | null | undefined;
+      if (pcmPipe) {
+        const inputHandle = webAudioBus.registerInput(session.id);
+        session.pcmInput = inputHandle;
+        pcmPipe.on("data", (chunk: Buffer | Uint8Array) => {
+          inputHandle.push(
+            Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk),
+          );
+        });
+        const closePcm = () => {
+          if (session.pcmInput === inputHandle) {
+            session.pcmInput = null;
+          }
+          inputHandle.close();
+        };
+        pcmPipe.once("end", closePcm);
+        pcmPipe.once("close", closePcm);
+        pcmPipe.once("error", closePcm);
+      }
+    }
 
     const ready = new Promise<boolean>((resolve, reject) => {
       let settled = false;
@@ -1015,6 +1075,11 @@ class PlayerService {
       this.clearRetiringStopTimeout(session.id);
     }
 
+    if (session.pcmInput) {
+      session.pcmInput.close();
+      session.pcmInput = null;
+    }
+
     if (session.ipcSocket && !session.ipcSocket.destroyed) {
       session.ipcSocket.destroy();
     }
@@ -1093,6 +1158,11 @@ class PlayerService {
       this.retiringSessions.delete(session);
     }
 
+    if (session.pcmInput) {
+      session.pcmInput.close();
+      session.pcmInput = null;
+    }
+
     if (session.ipcSocket && !session.ipcSocket.destroyed) {
       session.ipcSocket.destroy();
       session.ipcSocket = null;
@@ -1159,8 +1229,12 @@ class PlayerService {
   }
 
   private canReuseWarmSession(session: PlayerSession | null): session is PlayerSession {
+    const expectPcmBus =
+      process.platform !== "win32" &&
+      getWebAudioStreamService().isUsingPcmBus();
     return Boolean(
       session &&
+        session.usingPcmBus === expectPcmBus &&
         session.ipcSocket &&
         !session.ipcSocket.destroyed &&
         session.process &&
@@ -1271,6 +1345,8 @@ class PlayerService {
       volume?: number;
       volumeMultiplier?: number;
       loudnessLkfs?: number | null;
+      startSeconds?: number;
+      forceRespawn?: boolean;
     } = {},
   ): Promise<void> {
     if (options.volume !== undefined) {
@@ -1282,6 +1358,8 @@ class PlayerService {
 
     // 常駐溫熱 Deck 重用：已有連線中的 mpv 時直接 loadfile，切歌延遲從 ~708ms 降至 ~47ms
     if (
+      !options.forceRespawn &&
+      !(options.startSeconds && options.startSeconds > 1) &&
       source.type === "stream" &&
       this.retiringSessions.size === 0 &&
       this.canReuseWarmSession(this.activeSession)
@@ -1329,6 +1407,7 @@ class PlayerService {
       purpose: "active",
       confirmMode: "playback",
       startPaused: false,
+      startSeconds: options.startSeconds,
       volume: this.currentVolume,
       volumeMultiplier: options.volumeMultiplier,
       loudnessLkfs: options.loudnessLkfs,
@@ -1369,6 +1448,8 @@ class PlayerService {
       volume?: number;
       volumeMultiplier?: number;
       loudnessLkfs?: number | null;
+      startSeconds?: number;
+      forceRespawn?: boolean;
     } = {},
   ): Promise<void> {
     log.info("Playing video", {
@@ -1384,6 +1465,8 @@ class PlayerService {
         volume: options.volume,
         volumeMultiplier: options.volumeMultiplier,
         loudnessLkfs: options.loudnessLkfs,
+        startSeconds: options.startSeconds,
+        forceRespawn: options.forceRespawn,
       },
     );
   }
@@ -1395,6 +1478,8 @@ class PlayerService {
       volume?: number;
       volumeMultiplier?: number;
       loudnessLkfs?: number | null;
+      startSeconds?: number;
+      forceRespawn?: boolean;
     } = {},
   ): Promise<void> {
     log.info("Playing stream URL", {

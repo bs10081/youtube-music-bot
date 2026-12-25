@@ -256,6 +256,43 @@ export interface AudioTelemetry {
   warmDeck?: boolean;
 }
 
+export type PlaybackOutputMode = "host" | "web" | "both";
+
+export interface WebAudioStatus {
+  featureEnabled: boolean;
+  mode: PlaybackOutputMode;
+  listenerCount: number;
+  streamUrl: string;
+  encoderAvailable: boolean;
+}
+
+export type RoomRole = "admin" | "dj" | "listener" | "agent";
+
+export interface RoomAuthSession {
+  authEnabled: boolean;
+  role: RoomRole | null;
+  canQueue: boolean;
+  canControl: boolean;
+  isAdmin: boolean;
+}
+
+export interface RoomShareBundle {
+  authEnabled: boolean;
+  djToken: string;
+  listenerToken: string;
+  agentKey: string;
+  agentJoinCode: string;
+  trustedTokenbarPeers: string[];
+  adminKeyConfiguredByEnv: boolean;
+  agentKeyConfiguredByEnv: boolean;
+  tokenbar?: {
+    enabled: boolean;
+    connected: boolean;
+    address: string | null;
+  };
+  mcpUrl?: string;
+}
+
 // 播放狀態
 export interface PlaybackState {
   isPlaying: boolean;
@@ -270,6 +307,7 @@ export interface PlaybackState {
   syncedAt?: number;
   preloadedTrackId?: string | null;
   audioTelemetry?: AudioTelemetry | null;
+  webAudio?: WebAudioStatus;
 }
 
 export interface PlaybackProgress {

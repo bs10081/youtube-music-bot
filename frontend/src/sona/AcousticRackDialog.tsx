@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Bot, Check, Copy, Link2, LogOut, RefreshCw, Trash2 } from "lucide-react";
 import {
   Dialog,
   DialogClose,
@@ -10,7 +11,13 @@ import { api, type SystemInfoResponse } from "@/services/api";
 import { usePlayerStore } from "@/stores/playerStore";
 import { useToast } from "@/components/ui/toast";
 import { frontendAppMetadata } from "@/lib/app-metadata";
-import type { AudioOutputStatus, FoliaBridgeStatus } from "@/types";
+import type {
+  AudioOutputStatus,
+  FoliaBridgeStatus,
+  PlaybackOutputMode,
+  RoomAuthSession,
+  RoomShareBundle,
+} from "@/types";
 
 interface AcousticRackDialogProps {
   open: boolean;
@@ -21,6 +28,8 @@ interface AcousticRackDialogProps {
   onVinylFinishChange: (finish: "colored" | "classic") => void;
   solid: boolean;
   onSolidChange: (solid: boolean) => void;
+  authSession?: RoomAuthSession;
+  onLogout?: () => Promise<void>;
 }
 
 const CROSSFADE_PRESETS = [1, 2, 4, 6, 8] as const;
@@ -34,8 +43,11 @@ export function AcousticRackDialog({
   onVinylFinishChange,
   solid,
   onSolidChange,
+  authSession,
+  onLogout,
 }: AcousticRackDialogProps) {
   const settings = usePlayerStore((s) => s.playbackState.playbackSettings);
+  const webAudio = usePlayerStore((s) => s.playbackState.webAudio);
   const wsAudioOutput = usePlayerStore((s) => s.audioOutput);
   const connected = usePlayerStore((s) => s.connectionStatus === "connected");
   const { showToast } = useToast();
@@ -45,7 +57,11 @@ export function AcousticRackDialog({
     wsAudioOutput,
   );
   const [folia, setFolia] = useState<FoliaBridgeStatus | null>(null);
+  const [shareBundle, setShareBundle] = useState<RoomShareBundle | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const isAdmin = authSession ? authSession.isAdmin : true;
 
   useEffect(() => {
     if (wsAudioOutput) setAudioOutput(wsAudioOutput);
@@ -54,20 +70,38 @@ export function AcousticRackDialog({
   useEffect(() => {
     if (!open) return;
     let active = true;
-    void Promise.all([
+    const tasks: Promise<unknown>[] = [
       api.getSystemInfo(),
       api.getAudioOutputs(),
       api.getFoliaBridgeStatus(),
-    ]).then(([sys, audio, foliaRes]) => {
+    ];
+    if (isAdmin) {
+      tasks.push(api.getShareBundle());
+    }
+
+    void Promise.all(tasks).then(([sys, audio, foliaRes, shareRes]) => {
       if (!active) return;
-      if (sys.success && sys.data) setSysInfo(sys.data);
-      if (audio.success && audio.data) setAudioOutput(audio.data);
-      if (foliaRes.success && foliaRes.data) setFolia(foliaRes.data);
+      const sysTyped = sys as Awaited<ReturnType<typeof api.getSystemInfo>>;
+      const audioTyped = audio as Awaited<ReturnType<typeof api.getAudioOutputs>>;
+      const foliaTyped = foliaRes as Awaited<
+        ReturnType<typeof api.getFoliaBridgeStatus>
+      >;
+      if (sysTyped.success && sysTyped.data) setSysInfo(sysTyped.data);
+      if (audioTyped.success && audioTyped.data) setAudioOutput(audioTyped.data);
+      if (foliaTyped.success && foliaTyped.data) setFolia(foliaTyped.data);
+      if (shareRes) {
+        const shareTyped = shareRes as Awaited<
+          ReturnType<typeof api.getShareBundle>
+        >;
+        if (shareTyped.success && shareTyped.data) {
+          setShareBundle(shareTyped.data);
+        }
+      }
     });
     return () => {
       active = false;
     };
-  }, [open]);
+  }, [open, isAdmin]);
 
   const updateSettings = async (partial: Partial<typeof settings>) => {
     if (!connected || busy) return;
@@ -93,6 +127,79 @@ export function AcousticRackDialog({
         setAudioOutput(res.data);
       } else {
         showToast({ message: res.error || "切換音訊輸出失敗", type: "error" });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleWebAudioMode = async (mode: PlaybackOutputMode) => {
+    if (!connected || busy || webAudio?.mode === mode) return;
+    setBusy(true);
+    try {
+      const res = await api.setAudioMode(mode);
+      if (res.success && res.data) {
+        usePlayerStore.getState().updatePlaybackState({ webAudio: res.data });
+        showToast({
+          message:
+            mode === "host"
+              ? "已切換為實體音響輸出"
+              : mode === "web"
+                ? "已切換為僅網頁串流（主機靜音）"
+                : "已開啟同步廣播（主機＋網頁同步收聽）",
+          type: "success",
+        });
+      } else {
+        showToast({
+          message: res.error || "切換音訊輸出模式失敗",
+          type: "error",
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyValue = async (id: string, value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedId(id);
+      showToast({ message: `已複製${label}`, type: "success" });
+      window.setTimeout(() => {
+        setCopiedId((cur) => (cur === id ? null : cur));
+      }, 1800);
+    } catch {
+      showToast({ message: "複製失敗，請手動選取", type: "error" });
+    }
+  };
+
+  const handleRotate = async (
+    kind: "dj" | "listener" | "agent" | "joinCode" | "trustedPeers",
+    label: string,
+  ) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await api.rotateShareToken(kind);
+      if (res.success && res.data) {
+        setShareBundle(res.data);
+        showToast({ message: `已更新${label}，舊權杖立即失效`, type: "success" });
+      } else {
+        showToast({ message: res.error || "更新權杖失敗", type: "error" });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRevokePeer = async (address: string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await api.revokeTokenbarPeer(address);
+      if (res.success && res.data) {
+        setShareBundle(res.data);
+        showToast({ message: `已移除 ${address}`, type: "success" });
       }
     } finally {
       setBusy(false);
@@ -272,6 +379,65 @@ export function AcousticRackDialog({
             )}
           </div>
 
+          {/* Web Audio Live Streaming Mode (only rendered when WEB_STREAM_ENABLED=true) */}
+          {webAudio?.featureEnabled && (
+            <div className="flex flex-col gap-3 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <strong className="block text-[13px] font-semibold">
+                    音訊輸出模式
+                  </strong>
+                  <small className="text-[11.5px] text-[var(--ink-3)]">
+                    {webAudio.mode === "host"
+                      ? "僅從主機實體音響出聲（零編碼器負載）"
+                      : webAudio.mode === "web"
+                        ? "主機靜音，僅由瀏覽器 / iPhone 收聽直播串流"
+                        : "主機實體音響與網頁瀏覽器同步直播收聽"}
+                  </small>
+                </div>
+                {webAudio.mode !== "host" && (
+                  <span className="sona-chip is-hot shrink-0">
+                    LIVE · {webAudio.listenerCount} 人
+                  </span>
+                )}
+              </div>
+
+              <div className="grid w-full grid-cols-3 rounded-[5px] border border-[var(--hairline-strong)] bg-[var(--recessed-bg)] p-0.5">
+                {(
+                  [
+                    ["host", "實體音響"],
+                    ["web", "僅網頁"],
+                    ["both", "同步廣播"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    disabled={
+                      !connected ||
+                      busy ||
+                      (id !== "host" && !webAudio.encoderAvailable)
+                    }
+                    onClick={() => void handleWebAudioMode(id)}
+                    className={`h-8 whitespace-nowrap rounded-[4px] border-0 px-2 text-xs font-semibold transition-colors sm:h-7 ${
+                      webAudio.mode === id
+                        ? "bg-[var(--ink)] text-[var(--deck-bg)]"
+                        : "bg-transparent text-[var(--ink-2)]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {!webAudio.encoderAvailable && (
+                <small className="text-[11px] text-[var(--vermilion)]">
+                  主機未偵測到 ffmpeg，目前僅能使用實體音響輸出。
+                </small>
+              )}
+            </div>
+          )}
+
           {/* Container PulseAudio Output Sink */}
           {audioOutput?.supported && (
             <div className="flex flex-col gap-2.5 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
@@ -330,6 +496,255 @@ export function AcousticRackDialog({
                 onChange={() => void toggleFolia()}
               />
             </label>
+          )}
+
+          {/* Room Sharing & AI Agent Access (Admin / Owner) */}
+          {shareBundle && isAdmin && (
+            <div className="flex flex-col gap-3 rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Link2 size={14} className="text-[var(--vermilion)]" />
+                  <strong className="text-[13px] font-semibold">
+                    分享房間與 AI 接入
+                  </strong>
+                </div>
+                <span className="sona-chip">
+                  {shareBundle.authEnabled ? "AUTH ON" : "OPEN LAN"}
+                </span>
+              </div>
+
+              {shareBundle.authEnabled && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="flex items-center justify-between gap-2 rounded-[5px] border border-[var(--hairline)] bg-[var(--recessed-bg)] px-2.5 py-2">
+                    <div className="min-w-0">
+                      <span className="block text-xs font-semibold">
+                        共同點歌連結 (DJ)
+                      </span>
+                      <small className="text-[10.5px] text-[var(--ink-3)]">
+                        可點歌、排程與收聽
+                      </small>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        className="sona-tool-btn h-7 w-7"
+                        aria-label="複製共同點歌連結"
+                        onClick={() =>
+                          void copyValue(
+                            "dj",
+                            `${window.location.origin}/?join=${encodeURIComponent(shareBundle.djToken)}`,
+                            "共同點歌連結",
+                          )
+                        }
+                      >
+                        {copiedId === "dj" ? (
+                          <Check size={13} />
+                        ) : (
+                          <Copy size={13} />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="sona-tool-btn h-7 w-7"
+                        aria-label="重置共同點歌連結"
+                        title="作廢舊連結並產生新連結"
+                        onClick={() => void handleRotate("dj", "共同點歌連結")}
+                      >
+                        <RefreshCw size={12} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 rounded-[5px] border border-[var(--hairline)] bg-[var(--recessed-bg)] px-2.5 py-2">
+                    <div className="min-w-0">
+                      <span className="block text-xs font-semibold">
+                        純收聽連結 (Listen)
+                      </span>
+                      <small className="text-[10.5px] text-[var(--ink-3)]">
+                        同步收聽與看歌詞（唯讀）
+                      </small>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        className="sona-tool-btn h-7 w-7"
+                        aria-label="複製純收聽連結"
+                        onClick={() =>
+                          void copyValue(
+                            "listener",
+                            `${window.location.origin}/?join=${encodeURIComponent(shareBundle.listenerToken)}`,
+                            "純收聽連結",
+                          )
+                        }
+                      >
+                        {copiedId === "listener" ? (
+                          <Check size={13} />
+                        ) : (
+                          <Copy size={13} />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="sona-tool-btn h-7 w-7"
+                        aria-label="重置純收聽連結"
+                        title="作廢舊連結並產生新連結"
+                        onClick={() =>
+                          void handleRotate("listener", "純收聽連結")
+                        }
+                      >
+                        <RefreshCw size={12} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* AI MCP + Tokenbar Quick Access */}
+              <div className="flex flex-col gap-2 rounded-[5px] border border-[var(--hairline)] bg-[var(--recessed-bg)] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <Bot size={13} className="shrink-0 text-[var(--ink-2)]" />
+                    <span className="truncate text-xs font-semibold">
+                      Remote MCP / Agent 接入
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      className="sona-pill h-6 px-2 text-[10.5px]"
+                      onClick={() =>
+                        void copyValue(
+                          "mcp",
+                          shareBundle.authEnabled ||
+                            shareBundle.agentKeyConfiguredByEnv
+                            ? `${window.location.origin}/mcp?key=${encodeURIComponent(shareBundle.agentKey)}`
+                            : `${window.location.origin}/mcp`,
+                          "MCP 連線網址",
+                        )
+                      }
+                    >
+                      {copiedId === "mcp" ? "已複製" : "複製 MCP URL"}
+                    </button>
+                    <button
+                      type="button"
+                      className="sona-pill h-6 px-2 text-[10.5px]"
+                      onClick={() =>
+                        void copyValue(
+                          "llms",
+                          `${window.location.origin}/llms.txt`,
+                          "llms.txt 文件網址",
+                        )
+                      }
+                    >
+                      {copiedId === "llms" ? "已複製" : "llms.txt"}
+                    </button>
+                  </div>
+                </div>
+
+                {shareBundle.tokenbar?.enabled && (
+                  <div className="flex flex-col gap-1.5 border-t border-[var(--hairline)] pt-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="mono truncate text-[10.5px] text-[var(--ink-2)]">
+                        Tokenbar:{" "}
+                        {shareBundle.tokenbar.address || "註冊連線中…"}
+                      </span>
+                      <span
+                        className={`sona-chip shrink-0 ${
+                          shareBundle.tokenbar.connected ? "is-accent" : ""
+                        }`}
+                      >
+                        {shareBundle.tokenbar.connected ? "ONLINE" : "CONNECTING"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="mono text-[10.5px] text-[var(--ink-2)]">
+                        入房口令：<strong>{shareBundle.agentJoinCode}</strong>
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {shareBundle.tokenbar.address && (
+                          <button
+                            type="button"
+                            className="sona-pill h-6 px-2 text-[10.5px]"
+                            onClick={() =>
+                              void copyValue(
+                                "tb",
+                                `${shareBundle.tokenbar!.address} (口令: ${shareBundle.agentJoinCode})`,
+                                "Tokenbar 連線資訊",
+                              )
+                            }
+                          >
+                            複製位址與口令
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className="sona-tool-btn h-6 w-6"
+                          title="更換入房口令"
+                          onClick={() =>
+                            void handleRotate("joinCode", "入房口令")
+                          }
+                        >
+                          <RefreshCw size={11} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {shareBundle.trustedTokenbarPeers.length > 0 && (
+                      <div className="mt-1 flex flex-col gap-1">
+                        <span className="text-[10.5px] text-[var(--ink-3)]">
+                          已配對 Agent（{shareBundle.trustedTokenbarPeers.length}）
+                        </span>
+                        {shareBundle.trustedTokenbarPeers.map((peer) => (
+                          <div
+                            key={peer}
+                            className="flex items-center justify-between gap-2 text-[10.5px]"
+                          >
+                            <span className="mono truncate text-[var(--ink-2)]">
+                              {peer}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              className="sona-tool-btn h-6 w-6 shrink-0"
+                              aria-label={`移除 ${peer}`}
+                              onClick={() => void handleRevokePeer(peer)}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Session Sign-out when room auth is enabled */}
+          {authSession?.authEnabled && authSession.role && onLogout && (
+            <div className="flex items-center justify-between rounded-[6px] border border-[var(--hairline)] bg-[var(--panel-bg)] px-3.5 py-2.5">
+              <div className="text-xs text-[var(--ink-2)]">
+                目前身分：
+                <strong className="ml-1 uppercase text-[var(--ink)]">
+                  {authSession.role}
+                </strong>
+              </div>
+              <button
+                type="button"
+                className="sona-pill h-7 gap-1.5 px-2.5 text-[11px]"
+                onClick={() => {
+                  onOpenChange(false);
+                  void onLogout();
+                }}
+              >
+                <LogOut size={12} />
+                <span>切換身分 / 登出</span>
+              </button>
+            </div>
           )}
 
           {/* Engine Telemetry */}

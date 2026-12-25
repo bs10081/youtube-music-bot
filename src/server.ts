@@ -3,6 +3,14 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { serveStatic } from "hono/bun";
 import api from "./routes/api.ts";
+import mcp from "./routes/mcp.ts";
+import { AGENT_TOOL_DEFINITIONS } from "./services/agent-tools.ts";
+import { getAppMetadata } from "./utils/app-metadata.ts";
+import {
+  getTokenbarBridgeService,
+  isTokenbarEnabled,
+} from "./services/tokenbar-bridge.service.ts";
+import { getWebAudioStreamService } from "./services/web-audio-stream.service.ts";
 import {
   handleWebSocketMessage,
   handleWebSocketOpen,
@@ -19,9 +27,15 @@ import {
   isFoliaBridgeEnabled,
   startFoliaServer,
 } from "./websocket/folia-bridge.ts";
+import {
+  getRoomAuthService,
+  isRoomAuthEnabled,
+} from "./services/room-auth.service.ts";
+import type { RoomRole } from "./types/index.ts";
 
 type SocketData = {
   channel: "playback" | "sync";
+  role: RoomRole;
 };
 
 const app = new Hono();
@@ -59,8 +73,67 @@ app.use(
   ),
 );
 
-// API 路由優先於靜態資源與 SPA fallback
+// API、Remote MCP 與 AI Onboarding 文件路由優先於靜態資源與 SPA fallback
 app.route("/api", api);
+app.route("/mcp", mcp);
+
+app.get("/llms.txt", (c) => {
+  const origin = new URL(c.req.url).origin;
+  const meta = getAppMetadata();
+  const webAudio = getWebAudioStreamService().getStatus();
+  const tbStatus = getTokenbarBridgeService().getStatus();
+  const authRequired =
+    isRoomAuthEnabled() || Boolean(process.env.AGENT_API_TOKEN?.trim());
+
+  const toolLines = AGENT_TOOL_DEFINITIONS.map(
+    (t) => `- \`${t.name}\`: ${t.description}`,
+  ).join("\n");
+
+  const tokenbarSection = tbStatus.enabled
+    ? `## Tokenbar A2A Bridge (Enabled)
+- Address: \`${tbStatus.address ?? "registering..."}\`
+- Connection: ${tbStatus.connected ? "online" : "connecting"} (${tbStatus.transport})
+- Pairing: First message must include the owner's short join code (\`/join SONA-XXXX\` or JSON \`{"join_code":"SONA-XXXX","tool":"music_play","args":{"query":"..."}}\`). Once paired, future commands execute directly without repeating the code.
+- Slash commands: \`/play <song> [--mix]\`, \`/queue <song>\`, \`/now\`, \`/list\`, \`/skip\`, \`/pause\`, \`/resume\`, \`/volume <0-100>\`, \`/radio <on|off>\`, \`/help\`.
+`
+    : `## Tokenbar A2A Bridge
+- Currently disabled (\`TOKENBAR_ENABLED=false\`). Set \`TOKENBAR_ENABLED=true\` to join tokenbar.me automatically.
+`;
+
+  const body = `# SONA Music Room (v${meta.appVersion})
+
+> YouTube Music Room player with optional live browser audio broadcast and native AI agent control.
+
+## Remote MCP (Streamable HTTP, JSON-RPC 2.0)
+- Endpoint: \`POST ${origin}/mcp\`
+- Auth: ${
+    authRequired
+      ? "Required — pass `Authorization: Bearer <AGENT_API_TOKEN>` or `?key=<AGENT_API_TOKEN>`."
+      : "Open on local network (set `ROOM_AUTH_ENABLED=true` or `AGENT_API_TOKEN` before exposing publicly)."
+  }
+- Supported methods: \`initialize\`, \`ping\`, \`tools/list\`, \`tools/call\`.
+
+### Available MCP Tools
+${toolLines}
+
+${tokenbarSection}
+## Live Browser Audio Stream
+- Feature Gate: ${webAudio.featureEnabled ? `Enabled (current mode: \`${webAudio.mode}\`, listeners: ${webAudio.listenerCount})` : "Disabled (`WEB_STREAM_ENABLED=false`)"}
+${webAudio.featureEnabled ? `- Live MP3 Broadcast URL: \`GET ${origin}/api/audio/live\`` : ""}
+
+## CLI Quickstart
+\`\`\`bash
+SONA_URL=${origin} bun run cli -- now
+SONA_URL=${origin} bun run cli -- play "告五人 披星戴月的想你"
+SONA_URL=${origin} bun run cli -- play --mix "胡恂舞 捂著心跳"
+\`\`\`
+`;
+
+  return c.text(body, 200, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "no-cache",
+  });
+});
 
 // 單一前端靜態資源（已移除舊版 public/ HTML5 介面）
 const staticRoot = "./frontend/dist";
@@ -101,6 +174,10 @@ export function createServer() {
     startFoliaServer();
   }
 
+  if (isTokenbarEnabled()) {
+    getTokenbarBridgeService().start();
+  }
+
   const configuredPort = Number.parseInt(process.env.PORT || "3000", 10);
   const port = Number.isFinite(configuredPort) ? configuredPort : 3000;
   const hostname = process.env.HOST?.trim() || undefined;
@@ -110,18 +187,27 @@ export function createServer() {
     hostname,
     fetch(req, server) {
       const url = new URL(req.url);
-      if (url.pathname === "/ws") {
-        const success = server.upgrade(req, {
-          data: { channel: "playback" } satisfies SocketData,
-        });
-        return success
-          ? undefined
-          : new Response("WebSocket upgrade failed", { status: 500 });
-      }
+      if (url.pathname === "/ws" || url.pathname === "/ws/sync") {
+        const role = isRoomAuthEnabled()
+          ? getRoomAuthService().resolveRequestRole(req)
+          : "admin";
+        if (!role) {
+          return new Response(
+            JSON.stringify({
+              success: false,
+              error: "Authentication required",
+              code: "AUTH_REQUIRED",
+            }),
+            {
+              status: 401,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
 
-      if (url.pathname === "/ws/sync") {
+        const channel = url.pathname === "/ws/sync" ? "sync" : "playback";
         const success = server.upgrade(req, {
-          data: { channel: "sync" } satisfies SocketData,
+          data: { channel, role } satisfies SocketData,
         });
         return success
           ? undefined

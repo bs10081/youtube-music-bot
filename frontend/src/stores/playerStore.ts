@@ -229,6 +229,12 @@ function isSamePlaybackState(
     left.audioTelemetry?.loudnessLkfs === right.audioTelemetry?.loudnessLkfs &&
     left.audioTelemetry?.normalizationMode === right.audioTelemetry?.normalizationMode &&
     left.audioTelemetry?.appliedGainDb === right.audioTelemetry?.appliedGainDb &&
+    left.audioTelemetry?.bpm === right.audioTelemetry?.bpm &&
+    left.webAudio?.featureEnabled === right.webAudio?.featureEnabled &&
+    left.webAudio?.mode === right.webAudio?.mode &&
+    left.webAudio?.listenerCount === right.webAudio?.listenerCount &&
+    left.webAudio?.streamUrl === right.webAudio?.streamUrl &&
+    left.webAudio?.encoderAvailable === right.webAudio?.encoderAvailable &&
     left.playbackSettings.crossfadeEnabled ===
       right.playbackSettings.crossfadeEnabled &&
     left.playbackSettings.crossfadeDurationSeconds ===

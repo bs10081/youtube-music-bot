@@ -36,6 +36,14 @@ export default defineConfig({
         target: backendOrigin,
         changeOrigin: true,
       },
+      "/mcp": {
+        target: backendOrigin,
+        changeOrigin: true,
+      },
+      "/llms.txt": {
+        target: backendOrigin,
+        changeOrigin: true,
+      },
       "/ws": {
         target: backendOrigin,
         ws: true,

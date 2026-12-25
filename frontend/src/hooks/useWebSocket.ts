@@ -8,7 +8,7 @@ import { getWebSocketUrl } from "@/utils/websocket-url";
 const RECONNECT_INITIAL_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 10000;
 
-export const useWebSocket = () => {
+export const useWebSocket = (enabled: boolean = true) => {
   const wsRef = useRef<WebSocket | null>(null);
   const intentionalCloseRef = useRef(new WeakSet<WebSocket>());
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
@@ -17,6 +17,9 @@ export const useWebSocket = () => {
   const reconnectAttemptsRef = useRef(0);
   const mountedRef = useRef(true);
 
+  const isConnected = usePlayerStore(
+    (state) => state.connectionStatus === "connected",
+  );
   // 從 store 獲取 setter 函數（只獲取一次）
   const setConnectionStatus = usePlayerStore(
     (state) => state.setConnectionStatus,
@@ -173,8 +176,11 @@ export const useWebSocket = () => {
       updatePlaybackProgress,
       updatePlaybackState,
       setLyrics,
+      showToast,
     ],
   );
+
+  const connectRef = useRef<() => void>(() => {});
 
   const connect = useCallback(() => {
     const currentSocket = wsRef.current;
@@ -275,10 +281,14 @@ export const useWebSocket = () => {
 
       console.log(`將在 ${delay}ms 後重新連線 (第 ${attempt} 次)...`);
       reconnectTimeoutRef.current = setTimeout(() => {
-        connect();
+        connectRef.current();
       }, delay);
     };
   }, [setConnectionStatus, handleMessage]);
+
+  useEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
 
   const disconnect = useCallback(() => {
     mountedRef.current = false;
@@ -300,6 +310,11 @@ export const useWebSocket = () => {
   }, [setConnectionStatus]);
 
   useEffect(() => {
+    if (!enabled) {
+      disconnect();
+      return;
+    }
+
     mountedRef.current = true;
     const connectTimeoutId = window.setTimeout(() => {
       connect();
@@ -309,10 +324,10 @@ export const useWebSocket = () => {
       window.clearTimeout(connectTimeoutId);
       disconnect();
     };
-  }, [connect, disconnect]);
+  }, [enabled, connect, disconnect]);
 
   return {
-    isConnected: wsRef.current?.readyState === WebSocket.OPEN,
+    isConnected,
     reconnect: connect,
   };
 };

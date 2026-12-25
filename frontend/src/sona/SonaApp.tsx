@@ -3,6 +3,7 @@ import {
   AudioLines,
   Compass,
   Disc3,
+  Headphones,
   Library,
   ListMusic,
   Loader2,
@@ -20,6 +21,8 @@ import { useWebSocket } from "@/hooks/useWebSocket";
 import { useLibraryPlaybackSync } from "@/hooks/useLibraryPlaybackSync";
 import { useLibrarySync } from "@/hooks/useLibrarySync";
 import { useArtworkTheme } from "@/hooks/useArtworkTheme";
+import { useWebAudioListener } from "@/hooks/useWebAudioListener";
+import { useRoomAuth } from "@/hooks/useRoomAuth";
 import { usePlayerStore } from "@/stores/playerStore";
 import { api } from "@/services/api";
 import { ToastProvider } from "@/components/ui/toast";
@@ -34,6 +37,7 @@ import { EntityInspector } from "./EntityInspector";
 import { CinemaStage } from "./CinemaStage";
 import { AcousticRackDialog } from "./AcousticRackDialog";
 import { PlaylistPickerModal } from "./PlaylistPickerModal";
+import { RoomLockScreen } from "./RoomLockScreen";
 
 export type WorkspaceTab = "lyrics" | "queue" | "crates" | "vault";
 type MobileView = "deck" | WorkspaceTab;
@@ -92,10 +96,21 @@ function initialVinylFinish(): "colored" | "classic" {
 }
 
 function SonaConsole() {
-  useWebSocket();
+  const {
+    session: authSession,
+    ready: authReady,
+    unlockWithToken,
+    logout: logoutAuth,
+  } = useRoomAuth();
+  const isLocked = authReady && authSession.authEnabled && !authSession.role;
+
+  useWebSocket(!isLocked);
   useLibraryPlaybackSync();
   useLibrarySync();
   useArtworkTheme();
+  const webAudioListener = useWebAudioListener({
+    canControlRoom: authSession.canControl,
+  });
 
   const [tab, setTab] = useState<WorkspaceTab>("crates");
   const [mobileView, setMobileView] = useState<MobileView>("crates");
@@ -383,6 +398,10 @@ function SonaConsole() {
     query.trim(),
   );
 
+  if (isLocked) {
+    return <RoomLockScreen onUnlock={unlockWithToken} />;
+  }
+
   return (
     <>
       <div className="sona-grain" aria-hidden="true" />
@@ -400,6 +419,7 @@ function SonaConsole() {
           onEnterCinema={toggleCinema}
           onOpenQueue={() => switchTab("queue")}
           onInspectEntity={inspectEntity}
+          webAudioListener={webAudioListener}
         />
 
         <main className="sona-workspace" aria-label="音樂工作室">
@@ -509,6 +529,36 @@ function SonaConsole() {
           </div>
 
           <div className="flex items-center gap-1">
+            {webAudioListener.streamAvailable && (
+              <button
+                type="button"
+                className={`sona-pill h-7 gap-1 px-2 text-[11px] font-semibold ${
+                  webAudioListener.isListening
+                    ? "!border-[var(--vermilion)] !bg-[var(--vermilion-soft)] !text-[var(--vermilion)]"
+                    : ""
+                }`}
+                aria-label={
+                  webAudioListener.isListening
+                    ? "停止網頁收聽"
+                    : "開啟網頁直播收聽"
+                }
+                aria-pressed={webAudioListener.isListening}
+                onClick={() => void webAudioListener.toggleListening()}
+              >
+                {webAudioListener.isConnecting ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : (
+                  <Headphones size={13} />
+                )}
+                <span>
+                  {webAudioListener.isListening
+                    ? `收聽中`
+                    : webAudioListener.isConnecting
+                      ? "連線中"
+                      : "收聽"}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               className={`sona-tool-btn ${mobileSearchOpen ? "is-active" : ""}`}
@@ -583,6 +633,7 @@ function SonaConsole() {
                 onEnterCinema={toggleCinema}
                 onOpenQueue={() => switchTab("queue")}
                 onInspectEntity={inspectEntity}
+                webAudioListener={webAudioListener}
               />
             </div>
           ) : (
@@ -702,6 +753,8 @@ function SonaConsole() {
         onVinylFinishChange={setVinylFinish}
         solid={solid}
         onSolidChange={setSolid}
+        authSession={authSession}
+        onLogout={logoutAuth}
       />
       <PlaylistPickerModal />
     </>

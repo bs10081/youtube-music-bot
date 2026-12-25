@@ -248,6 +248,18 @@ export interface AudioTelemetry {
   warmDeck?: boolean;
 }
 
+export type PlaybackOutputMode = "host" | "web" | "both";
+
+export interface WebAudioStatus {
+  featureEnabled: boolean;
+  mode: PlaybackOutputMode;
+  listenerCount: number;
+  streamUrl: string;
+  encoderAvailable: boolean;
+}
+
+export type RoomRole = "admin" | "dj" | "listener" | "agent";
+
 // 播放狀態
 export interface PlaybackState {
   isPlaying: boolean;
@@ -262,6 +274,7 @@ export interface PlaybackState {
   syncedAt?: number; // 伺服器時間戳（ms），供前端 60fps 本地時鐘插值
   preloadedTrackId?: string | null;
   audioTelemetry?: AudioTelemetry | null;
+  webAudio?: WebAudioStatus;
 }
 
 export interface PlaybackProgress {

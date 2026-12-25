@@ -23,6 +23,9 @@ export type CacheNamespace =
   | "track_loudness"
   | "track_bpm"
   | "artist_resolve"
+  | "playback_output_mode"
+  | "room_auth"
+  | "tokenbar_state"
   | "radio_state";
 
 export interface PersistentCacheRecord<T> {

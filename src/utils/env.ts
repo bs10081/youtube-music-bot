@@ -59,4 +59,16 @@ export function validateEnvironment(): void {
       });
     }
   }
+
+  const audioOutputMode = process.env.AUDIO_OUTPUT_MODE_DEFAULT?.trim().toLowerCase();
+  if (
+    audioOutputMode &&
+    audioOutputMode !== "host" &&
+    audioOutputMode !== "web" &&
+    audioOutputMode !== "both"
+  ) {
+    log.warn("Unknown AUDIO_OUTPUT_MODE_DEFAULT; falling back to host", {
+      audioOutputMode,
+    });
+  }
 }

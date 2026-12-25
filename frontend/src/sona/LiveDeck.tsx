@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronRight,
+  Headphones,
   Heart,
   ListPlus,
   Loader2,
@@ -15,6 +16,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import type { WebAudioListenerHandle } from "@/hooks/useWebAudioListener";
 import { getLivePlaybackPosition, usePlayerStore } from "@/stores/playerStore";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { api } from "@/services/api";
@@ -35,6 +37,7 @@ interface LiveDeckProps {
   onOpenQueue: () => void;
   onInspectEntity: (entity: SonaEntityTarget) => void;
   hideHeader?: boolean;
+  webAudioListener?: WebAudioListenerHandle;
 }
 
 export function LiveDeck({
@@ -45,6 +48,7 @@ export function LiveDeck({
   onOpenQueue,
   onInspectEntity,
   hideHeader = false,
+  webAudioListener,
 }: LiveDeckProps) {
   const connectionStatus = usePlayerStore((s) => s.connectionStatus);
   const track = usePlayerStore((s) => s.playbackState.currentTrack);
@@ -205,6 +209,37 @@ export function LiveDeck({
           </div>
 
           <div className="sona-bar-tools">
+            {webAudioListener?.streamAvailable && (
+              <button
+                type="button"
+                className={`sona-pill h-7 gap-1.5 px-2.5 text-[11px] font-semibold ${
+                  webAudioListener.isListening
+                    ? "!border-[var(--vermilion)] !bg-[var(--vermilion-soft)] !text-[var(--vermilion)]"
+                    : ""
+                }`}
+                onClick={() => void webAudioListener.toggleListening()}
+                aria-pressed={webAudioListener.isListening}
+                aria-label={
+                  webAudioListener.isListening
+                    ? "停止網頁收聽"
+                    : "開啟網頁直播收聽"
+                }
+                title="點擊在此裝置瀏覽器直接收聽直播串流"
+              >
+                {webAudioListener.isConnecting ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : (
+                  <Headphones size={13} />
+                )}
+                <span>
+                  {webAudioListener.isListening
+                    ? `收聽中 · ${Math.max(1, webAudioListener.listenerCount)}`
+                    : webAudioListener.isConnecting
+                      ? "連線中"
+                      : "網頁收聽"}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               className="sona-tool-btn"
@@ -367,6 +402,14 @@ export function LiveDeck({
             )}
             {telemetry?.warmDeck && (
               <span className="sona-chip is-accent">WARM DECK</span>
+            )}
+            {webAudioListener?.streamAvailable && (
+              <span className="sona-chip is-hot">
+                {webAudioListener.mode === "both" ? "SYNC LIVE" : "WEB LIVE"}
+                {webAudioListener.listenerCount > 0
+                  ? ` · ${webAudioListener.listenerCount}`
+                  : ""}
+              </span>
             )}
           </div>
         </div>

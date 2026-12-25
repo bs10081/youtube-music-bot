@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { expect, test, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { AcousticRackDialog } from "../src/sona/AcousticRackDialog";
 import { CratesPane } from "../src/sona/CratesPane";
 import { LiveDeck } from "../src/sona/LiveDeck";
 import { QueuePane } from "../src/sona/QueuePane";
@@ -340,4 +341,80 @@ test("getLivePlaybackPosition stays frozen at 0 while isLoadingTrack is true (no
     3000, // 2 seconds after real playback confirmed
   );
   expect(realAdvancing).toBeCloseTo(2.25, 2);
+});
+
+test("AcousticRackDialog hides audio output mode selector when WEB_STREAM_ENABLED=false and shows 3-way selector when enabled", async () => {
+  vi.spyOn(api, "getSystemInfo").mockResolvedValue({ success: false });
+  vi.spyOn(api, "getAudioOutputs").mockResolvedValue({ success: false });
+  vi.spyOn(api, "getFoliaBridgeStatus").mockResolvedValue({ success: false });
+  vi.spyOn(api, "getShareBundle").mockResolvedValue({ success: false });
+
+  usePlayerStore.setState({ connectionStatus: "connected" });
+  usePlayerStore.getState().updatePlaybackState({
+    webAudio: {
+      featureEnabled: false,
+      mode: "host",
+      listenerCount: 0,
+      streamUrl: "/api/audio/live",
+      encoderAvailable: false,
+    },
+  });
+
+  const { rerender } = render(
+    <ToastProvider>
+      <AcousticRackDialog
+        open
+        onOpenChange={vi.fn()}
+        theme="carbon"
+        onThemeChange={vi.fn()}
+        vinylFinish="colored"
+        onVinylFinishChange={vi.fn()}
+        solid={false}
+        onSolidChange={vi.fn()}
+      />
+    </ToastProvider>,
+  );
+
+  expect(screen.queryByText("音訊輸出模式")).toBeNull();
+
+  // Now enable WEB_STREAM_ENABLED=true
+  usePlayerStore.getState().updatePlaybackState({
+    webAudio: {
+      featureEnabled: true,
+      mode: "host",
+      listenerCount: 0,
+      streamUrl: "/api/audio/live",
+      encoderAvailable: true,
+    },
+  });
+
+  const setModeSpy = vi.spyOn(api, "setAudioMode").mockResolvedValue({
+    success: true,
+    data: {
+      featureEnabled: true,
+      mode: "both",
+      listenerCount: 1,
+      streamUrl: "/api/audio/live",
+      encoderAvailable: true,
+    },
+  });
+
+  rerender(
+    <ToastProvider>
+      <AcousticRackDialog
+        open
+        onOpenChange={vi.fn()}
+        theme="carbon"
+        onThemeChange={vi.fn()}
+        vinylFinish="colored"
+        onVinylFinishChange={vi.fn()}
+        solid={false}
+        onSolidChange={vi.fn()}
+      />
+    </ToastProvider>,
+  );
+
+  expect(screen.getByText("音訊輸出模式")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "同步廣播", hidden: true }));
+  await waitFor(() => expect(setModeSpy).toHaveBeenCalledWith("both"));
 });

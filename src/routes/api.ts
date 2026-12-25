@@ -27,8 +27,101 @@ import {
   AudioOutputError,
   getAudioOutputService,
 } from "../services/audio-output.service.ts";
+import { getWebAudioStreamService } from "../services/web-audio-stream.service.ts";
+import {
+  buildAuthCookieHeader,
+  canRolePerform,
+  getRoomAuthService,
+  isRoomAuthEnabled,
+  type RoomAuthSession,
+  type RotatableTokenKind,
+} from "../services/room-auth.service.ts";
+import { getTokenbarBridgeService } from "../services/tokenbar-bridge.service.ts";
+import type { PlaybackOutputMode, WebAudioStatus } from "../types/index.ts";
 
 const api = new Hono();
+
+const PUBLIC_API_PATHS = new Set([
+  "/api/health",
+  "/api/auth/session",
+  "/api/auth/exchange",
+  "/api/auth/logout",
+  "/api/artwork-proxy",
+]);
+
+function getRequiredRoleForApiRoute(
+  method: string,
+  path: string,
+): "listener" | "dj" | "admin" | null {
+  if (PUBLIC_API_PATHS.has(path)) {
+    return null;
+  }
+
+  // Admin-only routes (host hardware, mode switching, destructive clear, token management)
+  if (
+    (method === "POST" &&
+      (path === "/api/audio/mode" ||
+        path === "/api/audio/outputs" ||
+        path === "/api/playback/settings" ||
+        path === "/api/folia/enable" ||
+        path === "/api/folia/disable" ||
+        path === "/api/auth/rotate")) ||
+    (method === "GET" && path === "/api/auth/share") ||
+    (method === "DELETE" &&
+      (path === "/api/queue" || path === "/api/auth/tokenbar-peers"))
+  ) {
+    return "admin";
+  }
+
+  // Read-only routes are accessible by listeners and above
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
+    return "listener";
+  }
+
+  // All other mutating routes (queue, mix, play/pause/skip/volume/radio/seek/sync) require DJ+
+  return "dj";
+}
+
+api.use("*", async (c, next) => {
+  if (!isRoomAuthEnabled()) {
+    await next();
+    return;
+  }
+
+  const required = getRequiredRoleForApiRoute(c.req.method, c.req.path);
+  if (!required) {
+    await next();
+    return;
+  }
+
+  const role = getRoomAuthService().resolveRequestRole(c.req.raw);
+  if (!role) {
+    return c.json<ApiResponse>(
+      {
+        success: false,
+        error: "Authentication required for this SONA room",
+        code: "AUTH_REQUIRED",
+      },
+      401,
+    );
+  }
+
+  if (!canRolePerform(role, required)) {
+    return c.json<ApiResponse>(
+      {
+        success: false,
+        error:
+          required === "admin"
+            ? "Owner (admin) permission is required for this action"
+            : "Listen-only link cannot modify playback or queue",
+        code: "FORBIDDEN_ROLE",
+      },
+      403,
+    );
+  }
+
+  await next();
+});
 
 type SyncDeviceRequest = {
   id: string;
@@ -1774,6 +1867,322 @@ api.post("/seek", async (c) => {
         error: "Failed to seek",
       },
       500,
+    );
+  }
+});
+
+/**
+ * GET /api/audio/mode
+ * 查詢網頁直播串流開關與輸出模式狀態
+ */
+api.get("/audio/mode", (c) => {
+  const status = getWebAudioStreamService().getStatus();
+  return c.json<ApiResponse<WebAudioStatus>>({
+    success: true,
+    data: status,
+  });
+});
+
+/**
+ * POST /api/audio/mode
+ * 切換音訊輸出模式（host / web / both）；僅在 WEB_STREAM_ENABLED=true 時允許切換至 web/both
+ */
+api.post("/audio/mode", async (c) => {
+  try {
+    const body = await c.req.json<{ mode?: unknown }>();
+    const mode = body.mode;
+    if (mode !== "host" && mode !== "web" && mode !== "both") {
+      return c.json<ApiResponse>(
+        {
+          success: false,
+          error: 'mode must be "host", "web", or "both"',
+        },
+        400,
+      );
+    }
+
+    const webAudio = getWebAudioStreamService();
+    const currentStatus = webAudio.getStatus();
+    if (!currentStatus.featureEnabled && mode !== "host") {
+      return c.json<ApiResponse>(
+        {
+          success: false,
+          error: "Web audio streaming is disabled by server environment (WEB_STREAM_ENABLED=false)",
+          code: "WEB_STREAM_DISABLED",
+        },
+        403,
+      );
+    }
+
+    if (mode !== "host" && !currentStatus.encoderAvailable) {
+      return c.json<ApiResponse>(
+        {
+          success: false,
+          error: "ffmpeg encoder is not available on this host",
+          code: "WEB_STREAM_ENCODER_UNAVAILABLE",
+        },
+        503,
+      );
+    }
+
+    const status = await getQueueService().setPlaybackOutputMode(
+      mode as PlaybackOutputMode,
+    );
+    return c.json<ApiResponse<WebAudioStatus>>({
+      success: true,
+      data: status,
+    });
+  } catch (error) {
+    console.error("Failed to switch playback output mode:", error);
+    return c.json<ApiResponse>(
+      {
+        success: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Failed to switch playback output mode",
+      },
+      500,
+    );
+  }
+});
+
+/**
+ * GET /api/audio/live
+ * 瀏覽器即時音訊廣播串流（連續 MP3 192kbps live broadcast，所有收聽者同步收聽同一音軌）
+ */
+api.get("/audio/live", (c) => {
+  const webAudio = getWebAudioStreamService();
+  const status = webAudio.getStatus();
+  if (!status.featureEnabled) {
+    return c.json<ApiResponse>(
+      {
+        success: false,
+        error: "Web audio streaming is disabled by server environment",
+        code: "WEB_STREAM_DISABLED",
+      },
+      403,
+    );
+  }
+
+  if (status.mode === "host") {
+    return c.json<ApiResponse>(
+      {
+        success: false,
+        error: "Audio output mode is currently set to host-only",
+        code: "WEB_STREAM_INACTIVE",
+      },
+      409,
+    );
+  }
+
+  if (!status.encoderAvailable) {
+    return c.json<ApiResponse>(
+      {
+        success: false,
+        error: "ffmpeg encoder is not available on this host",
+        code: "WEB_STREAM_ENCODER_UNAVAILABLE",
+      },
+      503,
+    );
+  }
+
+  const stream = webAudio.createListenerStream(c.req.raw.signal);
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "Content-Type": "audio/mpeg",
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+      Pragma: "no-cache",
+      "X-Content-Type-Options": "nosniff",
+      "Access-Control-Allow-Origin": "*",
+    },
+  });
+});
+
+/**
+ * GET /api/auth/session
+ * 查詢目前瀏覽器工作階段的角色與權限
+ */
+api.get("/auth/session", (c) => {
+  const session = getRoomAuthService().getSessionForRequest(c.req.raw);
+  return c.json<ApiResponse<RoomAuthSession>>({
+    success: true,
+    data: session,
+  });
+});
+
+/**
+ * POST /api/auth/exchange
+ * 將分享連結中的能力權杖（或管理員金鑰）交換為 HttpOnly Cookie 工作階段
+ */
+api.post("/auth/exchange", async (c) => {
+  try {
+    const body = await c.req.json<{ token?: unknown }>();
+    const token = typeof body.token === "string" ? body.token.trim() : "";
+    if (!token) {
+      return c.json<ApiResponse>(
+        {
+          success: false,
+          error: "Token is required",
+          code: "INVALID_TOKEN",
+        },
+        400,
+      );
+    }
+
+    const authService = getRoomAuthService();
+    const role = authService.resolveRoleFromToken(token);
+    if (!role) {
+      return c.json<ApiResponse>(
+        {
+          success: false,
+          error: "無效的房間權杖或金鑰",
+          code: "INVALID_TOKEN",
+        },
+        401,
+      );
+    }
+
+    c.header("Set-Cookie", buildAuthCookieHeader(token, c.req.raw));
+    const session: RoomAuthSession = {
+      authEnabled: isRoomAuthEnabled(),
+      role,
+      canQueue: canRolePerform(role, "dj"),
+      canControl: canRolePerform(role, "dj"),
+      isAdmin: canRolePerform(role, "admin"),
+    };
+
+    return c.json<ApiResponse<RoomAuthSession>>({
+      success: true,
+      data: session,
+    });
+  } catch {
+    return c.json<ApiResponse>(
+      {
+        success: false,
+        error: "Invalid request payload",
+      },
+      400,
+    );
+  }
+});
+
+/**
+ * POST /api/auth/logout
+ * 清除目前瀏覽器的房間工作階段 Cookie
+ */
+api.post("/auth/logout", (c) => {
+  c.header("Set-Cookie", buildAuthCookieHeader("", c.req.raw, { clear: true }));
+  return c.json<ApiResponse<RoomAuthSession>>({
+    success: true,
+    data: {
+      authEnabled: isRoomAuthEnabled(),
+      role: isRoomAuthEnabled() ? null : "admin",
+      canQueue: !isRoomAuthEnabled(),
+      canControl: !isRoomAuthEnabled(),
+      isAdmin: !isRoomAuthEnabled(),
+    },
+  });
+});
+
+function buildSharePayload(reqUrl: string) {
+  const bundle = getRoomAuthService().getShareBundle();
+  const tb = getTokenbarBridgeService().getStatus();
+  const origin = new URL(reqUrl).origin;
+  return {
+    ...bundle,
+    mcpUrl: `${origin}/mcp`,
+    tokenbar: {
+      enabled: tb.enabled,
+      connected: tb.connected,
+      address: tb.address,
+    },
+  };
+}
+
+/**
+ * GET /api/auth/share
+ * 取得分享連結權杖、AI Agent 金鑰、Tokenbar 入房口令與已授權名單（管理員限定）
+ */
+api.get("/auth/share", (c) => {
+  return c.json<ApiResponse>({
+    success: true,
+    data: buildSharePayload(c.req.url),
+  });
+});
+
+/**
+ * POST /api/auth/rotate
+ * 一鍵輪換分享連結權杖 / Agent 金鑰 / 入房口令 / 清空 Tokenbar 信任名單（管理員限定）
+ */
+api.post("/auth/rotate", async (c) => {
+  try {
+    const body = await c.req.json<{ kind?: unknown }>();
+    const kind = body.kind;
+    if (
+      kind !== "dj" &&
+      kind !== "listener" &&
+      kind !== "agent" &&
+      kind !== "joinCode" &&
+      kind !== "trustedPeers"
+    ) {
+      return c.json<ApiResponse>(
+        {
+          success: false,
+          error:
+            'kind must be "dj", "listener", "agent", "joinCode", or "trustedPeers"',
+        },
+        400,
+      );
+    }
+
+    getRoomAuthService().rotate(kind as RotatableTokenKind);
+    return c.json<ApiResponse>({
+      success: true,
+      data: buildSharePayload(c.req.url),
+    });
+  } catch {
+    return c.json<ApiResponse>(
+      {
+        success: false,
+        error: "Failed to rotate token",
+      },
+      400,
+    );
+  }
+});
+
+/**
+ * DELETE /api/auth/tokenbar-peers
+ * 移除單一已信任的 Tokenbar Agent 位址
+ */
+api.delete("/auth/tokenbar-peers", async (c) => {
+  try {
+    const body = await c.req.json<{ address?: unknown }>();
+    const address = typeof body.address === "string" ? body.address.trim() : "";
+    if (!address) {
+      return c.json<ApiResponse>(
+        {
+          success: false,
+          error: "address is required",
+        },
+        400,
+      );
+    }
+    getRoomAuthService().revokeTokenbarPeer(address);
+    return c.json<ApiResponse>({
+      success: true,
+      data: buildSharePayload(c.req.url),
+    });
+  } catch {
+    return c.json<ApiResponse>(
+      {
+        success: false,
+        error: "Failed to revoke peer",
+      },
+      400,
     );
   }
 });

@@ -8,12 +8,16 @@ import type {
   DiscoverMarketsResponse,
   AudioOutputStatus,
   FoliaBridgeStatus,
+  PlaybackOutputMode,
   PlaybackSettings,
   PlaybackState,
   PlaylistDetails,
   ReleaseNotesResponse,
+  RoomAuthSession,
+  RoomShareBundle,
   SearchResult,
   Track,
+  WebAudioStatus,
 } from "@/types";
 import type {
   SyncDeviceMetadata,
@@ -65,6 +69,7 @@ class ApiService {
   ): Promise<ApiResponse<T>> {
     try {
       const response = await fetch(`${API_BASE}${endpoint}`, {
+        credentials: "same-origin",
         headers: {
           "Content-Type": "application/json",
           ...options?.headers,
@@ -436,6 +441,58 @@ class ApiService {
     return this.request<ArtistDetails>(
       `/artists/resolve?name=${encodeURIComponent(name)}`,
     );
+  }
+
+  async getAudioMode(): Promise<ApiResponse<WebAudioStatus>> {
+    return this.request<WebAudioStatus>("/audio/mode");
+  }
+
+  async setAudioMode(
+    mode: PlaybackOutputMode,
+  ): Promise<ApiResponse<WebAudioStatus>> {
+    return this.request<WebAudioStatus>("/audio/mode", {
+      method: "POST",
+      body: JSON.stringify({ mode }),
+    });
+  }
+
+  async getAuthSession(): Promise<ApiResponse<RoomAuthSession>> {
+    return this.request<RoomAuthSession>("/auth/session");
+  }
+
+  async exchangeAuthToken(token: string): Promise<ApiResponse<RoomAuthSession>> {
+    return this.request<RoomAuthSession>("/auth/exchange", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+  }
+
+  async logoutAuth(): Promise<ApiResponse<RoomAuthSession>> {
+    return this.request<RoomAuthSession>("/auth/logout", {
+      method: "POST",
+    });
+  }
+
+  async getShareBundle(): Promise<ApiResponse<RoomShareBundle>> {
+    return this.request<RoomShareBundle>("/auth/share");
+  }
+
+  async rotateShareToken(
+    kind: "dj" | "listener" | "agent" | "joinCode" | "trustedPeers",
+  ): Promise<ApiResponse<RoomShareBundle>> {
+    return this.request<RoomShareBundle>("/auth/rotate", {
+      method: "POST",
+      body: JSON.stringify({ kind }),
+    });
+  }
+
+  async revokeTokenbarPeer(
+    address: string,
+  ): Promise<ApiResponse<RoomShareBundle>> {
+    return this.request<RoomShareBundle>("/auth/tokenbar-peers", {
+      method: "DELETE",
+      body: JSON.stringify({ address }),
+    });
   }
 }
 
